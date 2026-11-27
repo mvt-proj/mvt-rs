@@ -308,6 +308,43 @@ pub fn suggested_spatial_index_sql(schema: &str, table: &str, geometry: &str) ->
     )
 }
 
+/// Estimates the number of distinct values for a column based on PostgreSQL's
+/// `n_distinct` statistic. Positive values are used directly; negative values
+/// are interpreted as a proportion of reltuples (e.g., -0.5 means 50% are distinct).
+pub fn estimate_from_n_distinct(n_distinct: f64, reltuples: f64) -> i64 {
+    if n_distinct >= 0.0 {
+        n_distinct.round() as i64
+    } else {
+        (-n_distinct * reltuples).round() as i64
+    }
+}
+
+/// Checks whether a data type (udt) is allowed for distinct value queries.
+/// Denies geometry, geography, json, jsonb, bytea, and array types (starting with '_').
+/// Allows all other scalar types.
+pub fn is_distinct_allowed_udt(udt: &str) -> bool {
+    if udt.starts_with('_') {
+        return false;
+    }
+    !matches!(udt, "geometry" | "geography" | "json" | "jsonb" | "bytea")
+}
+
+/// Truncates a vector to a maximum length, returning the truncated vector and a flag
+/// indicating whether truncation occurred (true only if rows.len() > limit).
+pub fn truncate_with_flag<T>(mut rows: Vec<T>, limit: usize) -> (Vec<T>, bool) {
+    let truncated = rows.len() > limit;
+    if truncated {
+        rows.truncate(limit);
+    }
+    (rows, truncated)
+}
+
+/// Converts an optional value to a serde_json::Value.
+/// Maps None to JSON null, and Some(v) to the JSON representation of v.
+pub fn null_or_value<T: Into<serde_json::Value>>(v: Option<T>) -> serde_json::Value {
+    v.map(Into::into).unwrap_or(serde_json::Value::Null)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +363,54 @@ mod tests {
             suggested_spatial_index_sql("public", r#"weird"table"#, "geom"),
             "CREATE INDEX \"idx_weird\"\"table_geom\" ON \"public\".\"weird\"\"table\" USING GIST (\"geom\");"
         );
+    }
+
+    #[test]
+    fn estimate_from_n_distinct_uses_positive_value_directly() {
+        assert_eq!(estimate_from_n_distinct(42.0, 1_000_000.0), 42);
+    }
+
+    #[test]
+    fn estimate_from_n_distinct_scales_negative_value_by_reltuples() {
+        // n_distinct == -1.0 means "every row is distinct"
+        assert_eq!(estimate_from_n_distinct(-1.0, 1_000_000.0), 1_000_000);
+        // n_distinct == -0.5 means "half the rows are distinct"
+        assert_eq!(estimate_from_n_distinct(-0.5, 1_000_000.0), 500_000);
+    }
+
+    #[test]
+    fn is_distinct_allowed_udt_denies_geometry_json_bytea_and_arrays() {
+        assert!(!is_distinct_allowed_udt("geometry"));
+        assert!(!is_distinct_allowed_udt("geography"));
+        assert!(!is_distinct_allowed_udt("json"));
+        assert!(!is_distinct_allowed_udt("jsonb"));
+        assert!(!is_distinct_allowed_udt("bytea"));
+        assert!(!is_distinct_allowed_udt("_int4"));
+        assert!(!is_distinct_allowed_udt("_text"));
+    }
+
+    #[test]
+    fn is_distinct_allowed_udt_allows_unlisted_scalar_types() {
+        assert!(is_distinct_allowed_udt("uuid"));
+        assert!(is_distinct_allowed_udt("date"));
+        assert!(is_distinct_allowed_udt("text"));
+        assert!(is_distinct_allowed_udt("int4"));
+    }
+
+    #[test]
+    fn truncate_with_flag_marks_truncated_only_when_one_row_over_limit() {
+        let (rows, truncated) = truncate_with_flag(vec![1, 2, 3], 3);
+        assert_eq!(rows, vec![1, 2, 3]);
+        assert!(!truncated);
+
+        let (rows, truncated) = truncate_with_flag(vec![1, 2, 3, 4], 3);
+        assert_eq!(rows, vec![1, 2, 3]);
+        assert!(truncated);
+    }
+
+    #[test]
+    fn null_or_value_maps_none_to_json_null() {
+        assert_eq!(null_or_value::<i64>(None), serde_json::Value::Null);
+        assert_eq!(null_or_value(Some(5i64)), serde_json::json!(5));
     }
 }
