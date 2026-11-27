@@ -98,7 +98,11 @@ pub async fn require_api_metadata_admin(depot: &mut Depot) -> AppResult<()> {
 pub fn jwt_auth_handler() -> JwtAuth<JwtClaims, ConstDecoder> {
     let jwt_secret = get_jwt_secret();
 
-    JwtAuth::new(ConstDecoder::from_secret(jwt_secret.as_bytes()))
+    // jwt_secret is validated (>= 32 chars) at startup, so this cannot fail at runtime.
+    let decoder = ConstDecoder::from_secret(jwt_secret.as_bytes())
+        .expect("invalid JWT secret: could not build HS256 decoding key");
+
+    JwtAuth::new(decoder)
         .finders(vec![Box::new(HeaderFinder::new())])
         .force_passed(true)
 }

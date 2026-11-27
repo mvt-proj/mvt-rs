@@ -32,7 +32,6 @@ regex = "1.13"
 html-escape = "0.3"
 config = "0.15"
 
-fluent = "0.17"
 fluent-syntax = "0.12"
 fluent-bundle = "0.16.0"
 intl-memoizer = "0.5.3"
