@@ -2,9 +2,10 @@ use crate::{
     error::{AppError, AppResult},
     get_db_registry,
     models::catalog::Layer,
+    services::utils::validate_filter,
 };
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgPool, Row};
 
 #[derive(FromRow, Serialize, Debug)]
 pub struct Schema {
@@ -47,6 +48,20 @@ pub struct Extent {
 pub struct SpatialIndex {
     pub has_index: bool,
     pub is_view: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DistinctValue {
+    pub value: serde_json::Value,
+    pub count: i64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DistinctValuesResult {
+    pub field: String,
+    pub limit: u32,
+    pub truncated: bool,
+    pub values: Vec<DistinctValue>,
 }
 
 fn escape_identifier(ident: &str) -> String {
@@ -246,6 +261,84 @@ pub async fn query_extent(layer: &Layer) -> AppResult<Extent> {
         .await?;
 
     Ok(extent)
+}
+
+/// Returns the distinct values of `field` on `schema.table`, grouped and
+/// counted, ordered by frequency descending. `udt` selects how the grouped
+/// `value` column is decoded (it varies per call since it's the real
+/// Postgres type of `field`, which isn't known at compile time). `filter`,
+/// when non-empty, is validated and appended as a `WHERE` clause.
+pub async fn query_distinct_values(
+    database_id: &str,
+    schema: &str,
+    table: &str,
+    field: &str,
+    udt: &str,
+    filter: &str,
+    limit: u32,
+) -> AppResult<DistinctValuesResult> {
+    let pg_pool: PgPool = get_db_registry()
+        .get_pool(database_id)
+        .ok_or(AppError::DatabaseError("DB not found".to_string()))?
+        .clone();
+
+    let field_safe = escape_identifier(field);
+    let schema_safe = escape_identifier(schema);
+    let table_safe = escape_identifier(table);
+
+    let mut sql = format!(
+        r#"
+        SELECT {field} AS value, COUNT(*) AS count
+        FROM {schema}.{table}
+        "#,
+        field = field_safe,
+        schema = schema_safe,
+        table = table_safe
+    );
+
+    if !filter.is_empty() {
+        validate_filter(filter)?;
+        sql.push_str(&format!(" WHERE ({filter})\n"));
+    }
+
+    sql.push_str(&format!(
+        r#"
+        GROUP BY {field}
+        ORDER BY COUNT(*) DESC
+        LIMIT {limit}
+        "#,
+        field = field_safe,
+        limit = limit as i64 + 1
+    ));
+
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .fetch_all(&pg_pool)
+        .await?;
+
+    let values = rows
+        .into_iter()
+        .map(|row| {
+            let count: i64 = row.try_get("count")?;
+            let value = match udt {
+                "int2" | "int4" | "int8" => null_or_value(row.try_get::<Option<i64>, _>("value")?),
+                "float4" | "float8" | "numeric" => {
+                    null_or_value(row.try_get::<Option<f64>, _>("value")?)
+                }
+                "bool" => null_or_value(row.try_get::<Option<bool>, _>("value")?),
+                _ => null_or_value(row.try_get::<Option<String>, _>("value")?),
+            };
+            Ok::<DistinctValue, sqlx::Error>(DistinctValue { value, count })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let (values, truncated) = truncate_with_flag(values, limit as usize);
+
+    Ok(DistinctValuesResult {
+        field: field.to_string(),
+        limit,
+        truncated,
+        values,
+    })
 }
 
 /// Checks whether `geometry` on `schema.table` is covered by a spatial index
