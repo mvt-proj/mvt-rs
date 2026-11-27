@@ -286,12 +286,21 @@ pub async fn query_distinct_values(
     let schema_safe = escape_identifier(schema);
     let table_safe = escape_identifier(table);
 
+    // sqlx's `Row::try_get` enforces strict SQL-type compatibility (no
+    // widening), so for every udt we don't decode natively below, cast the
+    // selected column to `::text` here. This only affects the `value`
+    // column in the SELECT list, not `GROUP BY`, so grouping is unaffected.
+    let value_select = match udt {
+        "int2" | "int4" | "int8" | "float4" | "float8" | "bool" => field_safe.clone(),
+        _ => format!("{field_safe}::text"),
+    };
+
     let mut sql = format!(
         r#"
-        SELECT {field} AS value, COUNT(*) AS count
+        SELECT {value_select} AS value, COUNT(*) AS count
         FROM {schema}.{table}
         "#,
-        field = field_safe,
+        value_select = value_select,
         schema = schema_safe,
         table = table_safe
     );
@@ -320,11 +329,16 @@ pub async fn query_distinct_values(
         .map(|row| {
             let count: i64 = row.try_get("count")?;
             let value = match udt {
-                "int2" | "int4" | "int8" => null_or_value(row.try_get::<Option<i64>, _>("value")?),
-                "float4" | "float8" | "numeric" => {
-                    null_or_value(row.try_get::<Option<f64>, _>("value")?)
+                "int2" => null_or_value(row.try_get::<Option<i16>, _>("value")?.map(|v| v as i64)),
+                "int4" => null_or_value(row.try_get::<Option<i32>, _>("value")?.map(|v| v as i64)),
+                "int8" => null_or_value(row.try_get::<Option<i64>, _>("value")?),
+                "float4" => {
+                    null_or_value(row.try_get::<Option<f32>, _>("value")?.map(|v| v as f64))
                 }
+                "float8" => null_or_value(row.try_get::<Option<f64>, _>("value")?),
                 "bool" => null_or_value(row.try_get::<Option<bool>, _>("value")?),
+                // Everything else (including `numeric`) was selected with an
+                // `::text` cast above, so it's always decoded as a string.
                 _ => null_or_value(row.try_get::<Option<String>, _>("value")?),
             };
             Ok::<DistinctValue, sqlx::Error>(DistinctValue { value, count })
