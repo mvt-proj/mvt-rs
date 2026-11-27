@@ -343,7 +343,7 @@ pub async fn distinct_values(req: &mut Request, res: &mut Response) -> AppResult
         )));
     }
 
-    let server_max = crate::get_max_distinct_values();
+    let server_max = crate::get_max_distinct_values().max(1);
 
     let estimate =
         estimate_distinct_count(&layer.database_id, &layer.schema, &layer.table_name, &field)
