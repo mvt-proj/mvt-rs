@@ -30,6 +30,10 @@ postgres_databases:
   # under Postgres' max_connections.
   pool_min: 5
   pool_max: 20
+  # Caps how many distinct values the layer "distinct" admin endpoint will
+  # return. A field whose estimated cardinality exceeds 3x this value is
+  # rejected as too high-cardinality instead of running the full query.
+  max_distinct_values: 100
   default: "postgres://user:password@host:5432/dbname"
   # secondary: "postgres://user:password@host2:5432/dbname2"
 

@@ -73,6 +73,8 @@ pub struct PostgresDatabasesConfig {
     pub pool_min: u32,
     #[serde(default = "default_pool_max")]
     pub pool_max: u32,
+    #[serde(default = "default_max_distinct_values")]
+    pub max_distinct_values: u32,
     #[serde(flatten)]
     pub connections: HashMap<String, String>,
 }
@@ -85,6 +87,9 @@ fn default_pool_min() -> u32 {
 }
 fn default_pool_max() -> u32 {
     20
+}
+fn default_max_distinct_values() -> u32 {
+    100
 }
 
 fn default_session_duration() -> u64 {
@@ -158,6 +163,7 @@ impl Settings {
             .set_default("database.sqlite_path", "mvtrs.db")?
             .set_default("postgres_databases.pool_min", 5)?
             .set_default("postgres_databases.pool_max", 20)?
+            .set_default("postgres_databases.max_distinct_values", 100)?
             .set_default("paths.config", "config")?
             .set_default("paths.cache", "cache")?
             .set_default("paths.assets", "map_assets")?
@@ -315,6 +321,7 @@ mod tests {
             postgres_databases: PostgresDatabasesConfig {
                 pool_min: 2,
                 pool_max: 5,
+                max_distinct_values: 100,
                 connections,
             },
             security: SecurityConfig {
@@ -461,5 +468,10 @@ mod tests {
     fn no_cache_flag_parses_true() {
         let args = CliArgs::parse_from(["mvt-rs", "--no-cache"]);
         assert!(args.no_cache);
+    }
+
+    #[test]
+    fn default_max_distinct_values_is_100() {
+        assert_eq!(default_max_distinct_values(), 100);
     }
 }

@@ -2,9 +2,10 @@ use crate::{
     error::{AppError, AppResult},
     get_db_registry,
     models::catalog::Layer,
+    services::utils::validate_filter,
 };
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgPool, Row};
 
 #[derive(FromRow, Serialize, Debug)]
 pub struct Schema {
@@ -47,6 +48,20 @@ pub struct Extent {
 pub struct SpatialIndex {
     pub has_index: bool,
     pub is_view: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DistinctValue {
+    pub value: serde_json::Value,
+    pub count: i64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DistinctValuesResult {
+    pub field: String,
+    pub limit: u32,
+    pub truncated: bool,
+    pub values: Vec<DistinctValue>,
 }
 
 fn escape_identifier(ident: &str) -> String {
@@ -248,6 +263,166 @@ pub async fn query_extent(layer: &Layer) -> AppResult<Extent> {
     Ok(extent)
 }
 
+/// Returns the distinct values of `field` on `schema.table`, grouped and
+/// counted, ordered by frequency descending. `udt` selects how the grouped
+/// `value` column is decoded (it varies per call since it's the real
+/// Postgres type of `field`, which isn't known at compile time). `filter`,
+/// when non-empty, is validated and appended as a `WHERE` clause.
+///
+/// `filter` must come from layer config (`Layer::get_filter()`), never from
+/// an untrusted/request-supplied source: `validate_filter` is a heuristic
+/// blocklist, not a full SQL parser, so this function's safety against SQL
+/// injection depends on that provenance.
+pub async fn query_distinct_values(
+    database_id: &str,
+    schema: &str,
+    table: &str,
+    field: &str,
+    udt: &str,
+    filter: &str,
+    limit: u32,
+) -> AppResult<DistinctValuesResult> {
+    let pg_pool: PgPool = get_db_registry()
+        .get_pool(database_id)
+        .ok_or(AppError::DatabaseError("DB not found".to_string()))?
+        .clone();
+
+    let field_safe = escape_identifier(field);
+    let schema_safe = escape_identifier(schema);
+    let table_safe = escape_identifier(table);
+
+    // sqlx's `Row::try_get` enforces strict SQL-type compatibility (no
+    // widening), so for every udt we don't decode natively below, cast the
+    // selected column to `::text` here. This only affects the `value`
+    // column in the SELECT list, not `GROUP BY`, so grouping is unaffected.
+    // `numeric` gets its own `::float8` cast (handled below) rather than
+    // falling through to `::text`, so it decodes as a real JSON number.
+    let value_select = match udt {
+        "int2" | "int4" | "int8" | "float4" | "float8" | "bool" => field_safe.clone(),
+        "numeric" => format!("{field_safe}::float8"),
+        _ => format!("{field_safe}::text"),
+    };
+
+    let mut sql = format!(
+        r#"
+        SELECT {value_select} AS value, COUNT(*) AS count
+        FROM {schema}.{table}
+        "#,
+        value_select = value_select,
+        schema = schema_safe,
+        table = table_safe
+    );
+
+    if !filter.is_empty() {
+        validate_filter(filter)?;
+        sql.push_str(&format!(" WHERE ({filter})\n"));
+    }
+
+    sql.push_str(&format!(
+        r#"
+        GROUP BY {field}
+        ORDER BY COUNT(*) DESC, {field} ASC
+        LIMIT {limit}
+        "#,
+        field = field_safe,
+        limit = limit as i64 + 1
+    ));
+
+    // Bound the worst case (e.g. a pathological view-backed layer, where the
+    // cardinality guard above is a structural no-op since views have no
+    // `pg_stats` rows) to a few seconds rather than leaving this unbounded.
+    // Scoped via `SET LOCAL` inside a transaction so it only affects this
+    // one query, not the whole connection/pool.
+    let mut tx = pg_pool.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let values = rows
+        .into_iter()
+        .map(|row| {
+            let count: i64 = row.try_get("count")?;
+            let value = match udt {
+                "int2" => null_or_value(row.try_get::<Option<i16>, _>("value")?.map(|v| v as i64)),
+                "int4" => null_or_value(row.try_get::<Option<i32>, _>("value")?.map(|v| v as i64)),
+                "int8" => null_or_value(row.try_get::<Option<i64>, _>("value")?),
+                "float4" => {
+                    null_or_value(row.try_get::<Option<f32>, _>("value")?.map(|v| v as f64))
+                }
+                // `numeric` is cast to `::float8` above, so it decodes the
+                // same way as `float8` itself.
+                "float8" | "numeric" => null_or_value(row.try_get::<Option<f64>, _>("value")?),
+                "bool" => null_or_value(row.try_get::<Option<bool>, _>("value")?),
+                // Everything else was selected with an `::text` cast above,
+                // so it's always decoded as a string.
+                _ => null_or_value(row.try_get::<Option<String>, _>("value")?),
+            };
+            Ok::<DistinctValue, sqlx::Error>(DistinctValue { value, count })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let (values, truncated) = truncate_with_flag(values, limit as usize);
+
+    Ok(DistinctValuesResult {
+        field: field.to_string(),
+        limit,
+        truncated,
+        values,
+    })
+}
+
+/// Estimates the number of distinct values for `field` on `schema.table`
+/// using PostgreSQL's `pg_stats.n_distinct` statistic (via
+/// `estimate_from_n_distinct`). Returns `Ok(None)` when there is no matching
+/// `pg_stats` row — e.g. the column has never been `ANALYZE`d, or `table` is
+/// a view (views aren't analyzed and have no `pg_stats` entries).
+pub async fn estimate_distinct_count(
+    database_id: &str,
+    schema: &str,
+    table: &str,
+    field: &str,
+) -> AppResult<Option<i64>> {
+    let pg_pool: PgPool = get_db_registry()
+        .get_pool(database_id)
+        .ok_or(AppError::DatabaseError("DB not found".to_string()))?
+        .clone();
+
+    let sql = r#"
+        SELECT s.n_distinct, c.reltuples
+        FROM pg_stats s
+        JOIN pg_class c ON c.relname = s.tablename
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = s.schemaname
+        WHERE s.schemaname = $1 AND s.tablename = $2 AND s.attname = $3
+    "#;
+
+    let row = sqlx::query(sql)
+        .bind(schema)
+        .bind(table)
+        .bind(field)
+        .fetch_optional(&pg_pool)
+        .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    // `pg_stats.n_distinct` and `pg_class.reltuples` are Postgres `real`
+    // (float4), not `double precision` (float8). sqlx's strict type
+    // decoding requires matching the exact SQL type, so decode as `f32`
+    // and widen to `f64` (lossless) before calling `estimate_from_n_distinct`.
+    let n_distinct: f32 = row.try_get("n_distinct")?;
+    let reltuples: f32 = row.try_get("reltuples")?;
+
+    Ok(Some(estimate_from_n_distinct(
+        n_distinct as f64,
+        reltuples as f64,
+    )))
+}
+
 /// Checks whether `geometry` on `schema.table` is covered by a spatial index
 /// (GiST, SP-GiST or BRIN). Advisory only: if the relation can't be found in
 /// the catalog, defaults to `has_index: true` so a lookup edge case doesn't
@@ -308,6 +483,48 @@ pub fn suggested_spatial_index_sql(schema: &str, table: &str, geometry: &str) ->
     )
 }
 
+/// Estimates the number of distinct values for a column based on PostgreSQL's
+/// `n_distinct` statistic. Positive values are used directly; negative values
+/// are interpreted as a proportion of reltuples (e.g., -0.5 means 50% are distinct).
+/// The result is floored at 0: an unvacuumed table on PG14+ can report
+/// `reltuples = -1`, which would otherwise combine with a negative
+/// `n_distinct` to produce a negative estimate that silently fails the
+/// cardinality guard open (a negative number is never `> server_max * 3`).
+pub fn estimate_from_n_distinct(n_distinct: f64, reltuples: f64) -> i64 {
+    let estimate = if n_distinct >= 0.0 {
+        n_distinct.round() as i64
+    } else {
+        (-n_distinct * reltuples).round() as i64
+    };
+    estimate.max(0)
+}
+
+/// Checks whether a data type (udt) is allowed for distinct value queries.
+/// Denies geometry, geography, json, jsonb, bytea, and array types (starting with '_').
+/// Allows all other scalar types.
+pub fn is_distinct_allowed_udt(udt: &str) -> bool {
+    if udt.starts_with('_') {
+        return false;
+    }
+    !matches!(udt, "geometry" | "geography" | "json" | "jsonb" | "bytea")
+}
+
+/// Truncates a vector to a maximum length, returning the truncated vector and a flag
+/// indicating whether truncation occurred (true only if rows.len() > limit).
+pub fn truncate_with_flag<T>(mut rows: Vec<T>, limit: usize) -> (Vec<T>, bool) {
+    let truncated = rows.len() > limit;
+    if truncated {
+        rows.truncate(limit);
+    }
+    (rows, truncated)
+}
+
+/// Converts an optional value to a serde_json::Value.
+/// Maps None to JSON null, and Some(v) to the JSON representation of v.
+pub fn null_or_value<T: Into<serde_json::Value>>(v: Option<T>) -> serde_json::Value {
+    v.map(Into::into).unwrap_or(serde_json::Value::Null)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +543,54 @@ mod tests {
             suggested_spatial_index_sql("public", r#"weird"table"#, "geom"),
             "CREATE INDEX \"idx_weird\"\"table_geom\" ON \"public\".\"weird\"\"table\" USING GIST (\"geom\");"
         );
+    }
+
+    #[test]
+    fn estimate_from_n_distinct_uses_positive_value_directly() {
+        assert_eq!(estimate_from_n_distinct(42.0, 1_000_000.0), 42);
+    }
+
+    #[test]
+    fn estimate_from_n_distinct_scales_negative_value_by_reltuples() {
+        // n_distinct == -1.0 means "every row is distinct"
+        assert_eq!(estimate_from_n_distinct(-1.0, 1_000_000.0), 1_000_000);
+        // n_distinct == -0.5 means "half the rows are distinct"
+        assert_eq!(estimate_from_n_distinct(-0.5, 1_000_000.0), 500_000);
+    }
+
+    #[test]
+    fn is_distinct_allowed_udt_denies_geometry_json_bytea_and_arrays() {
+        assert!(!is_distinct_allowed_udt("geometry"));
+        assert!(!is_distinct_allowed_udt("geography"));
+        assert!(!is_distinct_allowed_udt("json"));
+        assert!(!is_distinct_allowed_udt("jsonb"));
+        assert!(!is_distinct_allowed_udt("bytea"));
+        assert!(!is_distinct_allowed_udt("_int4"));
+        assert!(!is_distinct_allowed_udt("_text"));
+    }
+
+    #[test]
+    fn is_distinct_allowed_udt_allows_unlisted_scalar_types() {
+        assert!(is_distinct_allowed_udt("uuid"));
+        assert!(is_distinct_allowed_udt("date"));
+        assert!(is_distinct_allowed_udt("text"));
+        assert!(is_distinct_allowed_udt("int4"));
+    }
+
+    #[test]
+    fn truncate_with_flag_marks_truncated_only_when_one_row_over_limit() {
+        let (rows, truncated) = truncate_with_flag(vec![1, 2, 3], 3);
+        assert_eq!(rows, vec![1, 2, 3]);
+        assert!(!truncated);
+
+        let (rows, truncated) = truncate_with_flag(vec![1, 2, 3, 4], 3);
+        assert_eq!(rows, vec![1, 2, 3]);
+        assert!(truncated);
+    }
+
+    #[test]
+    fn null_or_value_maps_none_to_json_null() {
+        assert_eq!(null_or_value::<i64>(None), serde_json::Value::Null);
+        assert_eq!(null_or_value(Some(5i64)), serde_json::json!(5));
     }
 }

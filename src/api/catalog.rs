@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::Group,
+    db::metadata::{
+        estimate_distinct_count, is_distinct_allowed_udt, query_distinct_values, query_fields,
+    },
     error::{AppError, AppResult},
     get_auth, get_cache_wrapper, get_catalog,
     models::{
@@ -275,4 +278,144 @@ pub async fn delete_layer_cache(req: &mut Request, res: &mut Response) -> AppRes
     get_cache_wrapper().delete_layer_cache(&layer_name).await?;
     res.render(Json(serde_json::json!({ "deleted": true })));
     Ok(())
+}
+
+/// Clamps a caller-requested `limit` into `[1, server_max]`, defaulting to
+/// `server_max` when the caller didn't supply one. Floors `server_max`
+/// itself to at least 1 internally, so this never panics (via
+/// `Ord::clamp`'s `min <= max` requirement) regardless of what `server_max`
+/// the caller passes in — callers don't need to remember to floor it first.
+pub fn clamp_limit(requested: Option<u32>, server_max: u32) -> u32 {
+    let server_max = server_max.max(1);
+    requested.unwrap_or(server_max).clamp(1, server_max)
+}
+
+/// Whether the estimated distinct-value cardinality is so far beyond the
+/// server's configured max that running the real query isn't worth it.
+/// Always compares against `server_max` (the server-wide ceiling), never
+/// against the caller's requested/clamped `limit` — a small `?limit=` must
+/// not make this trip early.
+pub fn cardinality_guard_exceeded(estimate: Option<i64>, server_max: u32) -> bool {
+    estimate.is_some_and(|n| n > server_max as i64 * 3)
+}
+
+#[handler]
+pub async fn distinct_values(req: &mut Request, res: &mut Response) -> AppResult<()> {
+    let id = req
+        .param::<String>("id")
+        .ok_or(AppError::RequestParamError("id".to_string()))?;
+    let field = req
+        .param::<String>("field")
+        .ok_or(AppError::RequestParamError("field".to_string()))?;
+    let requested_limit = req.query::<u32>("limit");
+
+    let layer = {
+        let catalog = get_catalog().await.read().await;
+        catalog
+            .find_layer_by_id(&id, StateLayer::Any)
+            .ok_or_else(|| AppError::NotFound(format!("Layer {id} not found")))?
+            .clone()
+    };
+
+    if !layer.fields.contains(&field) {
+        return Err(AppError::InvalidInput(format!(
+            "Field '{field}' is not part of layer '{}'. Available fields: {}",
+            id,
+            layer.fields.join(", ")
+        )));
+    }
+
+    let fields = query_fields(
+        &layer.database_id,
+        layer.schema.clone(),
+        layer.table_name.clone(),
+    )
+    .await?;
+    let udt = fields
+        .iter()
+        .find(|f| f.name == field)
+        .map(|f| f.udt.clone())
+        .ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "Field '{field}' was not found on the underlying table for layer '{id}'"
+            ))
+        })?;
+
+    if !is_distinct_allowed_udt(&udt) {
+        return Err(AppError::InvalidInput(format!(
+            "Field '{field}' has type '{udt}', which is not supported for distinct value queries"
+        )));
+    }
+
+    let server_max = crate::get_max_distinct_values();
+
+    let estimate =
+        estimate_distinct_count(&layer.database_id, &layer.schema, &layer.table_name, &field)
+            .await?;
+    if cardinality_guard_exceeded(estimate, server_max) {
+        let guard_threshold = server_max as i64 * 3;
+        return Err(AppError::TooManyDistinctValues(format!(
+            "Estimated {} distinct values exceeds {guard_threshold} (3x the configured max_distinct_values of {server_max})",
+            estimate.unwrap_or_default()
+        )));
+    }
+
+    let effective_limit = clamp_limit(requested_limit, server_max);
+
+    let result = query_distinct_values(
+        &layer.database_id,
+        &layer.schema,
+        &layer.table_name,
+        &field,
+        &udt,
+        &layer.get_filter(),
+        effective_limit,
+    )
+    .await?;
+
+    res.render(Json(&result));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_limit_defaults_to_server_max_when_absent() {
+        assert_eq!(clamp_limit(None, 100), 100);
+    }
+
+    #[test]
+    fn clamp_limit_clamps_zero_up_to_one() {
+        assert_eq!(clamp_limit(Some(0), 100), 1);
+    }
+
+    #[test]
+    fn clamp_limit_clamps_above_server_max_down_to_it() {
+        assert_eq!(clamp_limit(Some(9999), 100), 100);
+    }
+
+    #[test]
+    fn clamp_limit_passes_through_a_reasonable_value() {
+        assert_eq!(clamp_limit(Some(5), 100), 5);
+    }
+
+    #[test]
+    fn cardinality_guard_uses_server_max_not_a_small_requested_limit() {
+        // 16 distinct values must NOT trip the guard even though the caller
+        // only asked for ?limit=5 — the guard keys off server_max (100), not
+        // the caller's limit. This is the bug the brainstorming review caught.
+        assert!(!cardinality_guard_exceeded(Some(16), 100));
+    }
+
+    #[test]
+    fn cardinality_guard_trips_well_beyond_server_max() {
+        assert!(cardinality_guard_exceeded(Some(100_000), 100));
+    }
+
+    #[test]
+    fn cardinality_guard_does_not_trip_when_no_estimate_available() {
+        assert!(!cardinality_guard_exceeded(None, 100));
+    }
 }

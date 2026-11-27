@@ -115,6 +115,7 @@ database:
 postgres_databases:
   pool_min: 5
   pool_max: 20
+  max_distinct_values: 100
   default: "postgres://mvtuser:mvtpass@postgres:5432/mvtdb"
 
 security:

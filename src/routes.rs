@@ -343,7 +343,8 @@ fn build_api_catalog_routes() -> Router {
                 .put(api::catalog::update_layer)
                 .delete(api::catalog::delete_layer)
                 .push(Router::with_path("publish").patch(api::catalog::toggle_published))
-                .push(Router::with_path("cache").delete(api::catalog::delete_layer_cache)),
+                .push(Router::with_path("cache").delete(api::catalog::delete_layer_cache))
+                .push(Router::with_path("distinct/{field}").get(api::catalog::distinct_values)),
         )
 }
 

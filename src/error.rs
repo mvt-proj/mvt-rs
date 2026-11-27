@@ -113,6 +113,9 @@ pub enum AppError {
 
     #[error("HTTP client error: {0}")]
     HttpClientError(#[from] reqwest::Error),
+
+    #[error("Too many distinct values: {0}")]
+    TooManyDistinctValues(String),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -133,6 +136,7 @@ impl AppError {
             }
             Self::TimeoutError => StatusCode::REQUEST_TIMEOUT,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::TooManyDistinctValues(_) => StatusCode::UNPROCESSABLE_ENTITY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -167,6 +171,10 @@ impl oapi::EndpointOutRegister for AppError {
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "A dependency is temporarily unavailable.",
+            ),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The field's estimated cardinality exceeds what can be returned.",
             ),
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -216,5 +224,16 @@ impl Writer for AppError {
                 "type": error_type
             })));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn too_many_distinct_values_maps_to_422() {
+        let err = AppError::TooManyDistinctValues("estimate 500000 exceeds limit 300".into());
+        assert_eq!(err.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
