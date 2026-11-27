@@ -86,6 +86,12 @@ pub fn get_public_url() -> Option<&'static str> {
     PUBLIC_URL.get().and_then(|url| url.as_deref())
 }
 
+static MAX_DISTINCT_VALUES: OnceLock<u32> = OnceLock::new();
+#[inline]
+pub fn get_max_distinct_values() -> u32 {
+    MAX_DISTINCT_VALUES.get().copied().unwrap_or(100)
+}
+
 /// Delay applied before invalidating the shared cache after a layer edit.
 /// `Some` in clustered owner/shared modes (so peers reload the new config
 /// before the cache is cleared); `None` means invalidate immediately.
@@ -310,6 +316,9 @@ async fn main() -> AppResult<()> {
 
         DB_REGISTRY.set(db_registry).unwrap();
         MAP_ASSETS_DIR.set(settings.paths.assets.clone()).unwrap();
+        MAX_DISTINCT_VALUES
+            .set(settings.postgres_databases.max_distinct_values)
+            .unwrap();
         JWT_SECRET
             .set(settings.security.jwt_secret.clone())
             .unwrap();
@@ -367,6 +376,9 @@ async fn main() -> AppResult<()> {
         DB_REGISTRY.set(db_registry).unwrap();
         SQLITE_CONF.set(cf_pool).unwrap();
         MAP_ASSETS_DIR.set(settings.paths.assets.clone()).unwrap();
+        MAX_DISTINCT_VALUES
+            .set(settings.postgres_databases.max_distinct_values)
+            .unwrap();
         JWT_SECRET
             .set(settings.security.jwt_secret.clone())
             .unwrap();
