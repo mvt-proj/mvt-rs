@@ -281,8 +281,12 @@ pub async fn delete_layer_cache(req: &mut Request, res: &mut Response) -> AppRes
 }
 
 /// Clamps a caller-requested `limit` into `[1, server_max]`, defaulting to
-/// `server_max` when the caller didn't supply one.
+/// `server_max` when the caller didn't supply one. Floors `server_max`
+/// itself to at least 1 internally, so this never panics (via
+/// `Ord::clamp`'s `min <= max` requirement) regardless of what `server_max`
+/// the caller passes in — callers don't need to remember to floor it first.
 pub fn clamp_limit(requested: Option<u32>, server_max: u32) -> u32 {
+    let server_max = server_max.max(1);
     requested.unwrap_or(server_max).clamp(1, server_max)
 }
 
@@ -313,7 +317,7 @@ pub async fn distinct_values(req: &mut Request, res: &mut Response) -> AppResult
             .clone()
     };
 
-    if !layer.fields.iter().any(|f| f == &field) {
+    if !layer.fields.contains(&field) {
         return Err(AppError::InvalidInput(format!(
             "Field '{field}' is not part of layer '{}'. Available fields: {}",
             id,
@@ -343,14 +347,15 @@ pub async fn distinct_values(req: &mut Request, res: &mut Response) -> AppResult
         )));
     }
 
-    let server_max = crate::get_max_distinct_values().max(1);
+    let server_max = crate::get_max_distinct_values();
 
     let estimate =
         estimate_distinct_count(&layer.database_id, &layer.schema, &layer.table_name, &field)
             .await?;
     if cardinality_guard_exceeded(estimate, server_max) {
+        let guard_threshold = server_max as i64 * 3;
         return Err(AppError::TooManyDistinctValues(format!(
-            "Estimated {} distinct values exceeds the server limit of {server_max}",
+            "Estimated {} distinct values exceeds {guard_threshold} (3x the configured max_distinct_values of {server_max})",
             estimate.unwrap_or_default()
         )));
     }

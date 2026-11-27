@@ -268,6 +268,11 @@ pub async fn query_extent(layer: &Layer) -> AppResult<Extent> {
 /// `value` column is decoded (it varies per call since it's the real
 /// Postgres type of `field`, which isn't known at compile time). `filter`,
 /// when non-empty, is validated and appended as a `WHERE` clause.
+///
+/// `filter` must come from layer config (`Layer::get_filter()`), never from
+/// an untrusted/request-supplied source: `validate_filter` is a heuristic
+/// blocklist, not a full SQL parser, so this function's safety against SQL
+/// injection depends on that provenance.
 pub async fn query_distinct_values(
     database_id: &str,
     schema: &str,
@@ -290,8 +295,11 @@ pub async fn query_distinct_values(
     // widening), so for every udt we don't decode natively below, cast the
     // selected column to `::text` here. This only affects the `value`
     // column in the SELECT list, not `GROUP BY`, so grouping is unaffected.
+    // `numeric` gets its own `::float8` cast (handled below) rather than
+    // falling through to `::text`, so it decodes as a real JSON number.
     let value_select = match udt {
         "int2" | "int4" | "int8" | "float4" | "float8" | "bool" => field_safe.clone(),
+        "numeric" => format!("{field_safe}::float8"),
         _ => format!("{field_safe}::text"),
     };
 
@@ -313,16 +321,26 @@ pub async fn query_distinct_values(
     sql.push_str(&format!(
         r#"
         GROUP BY {field}
-        ORDER BY COUNT(*) DESC
+        ORDER BY COUNT(*) DESC, {field} ASC
         LIMIT {limit}
         "#,
         field = field_safe,
         limit = limit as i64 + 1
     ));
 
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-        .fetch_all(&pg_pool)
+    // Bound the worst case (e.g. a pathological view-backed layer, where the
+    // cardinality guard above is a structural no-op since views have no
+    // `pg_stats` rows) to a few seconds rather than leaving this unbounded.
+    // Scoped via `SET LOCAL` inside a transaction so it only affects this
+    // one query, not the whole connection/pool.
+    let mut tx = pg_pool.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut *tx)
         .await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
 
     let values = rows
         .into_iter()
@@ -335,10 +353,12 @@ pub async fn query_distinct_values(
                 "float4" => {
                     null_or_value(row.try_get::<Option<f32>, _>("value")?.map(|v| v as f64))
                 }
-                "float8" => null_or_value(row.try_get::<Option<f64>, _>("value")?),
+                // `numeric` is cast to `::float8` above, so it decodes the
+                // same way as `float8` itself.
+                "float8" | "numeric" => null_or_value(row.try_get::<Option<f64>, _>("value")?),
                 "bool" => null_or_value(row.try_get::<Option<bool>, _>("value")?),
-                // Everything else (including `numeric`) was selected with an
-                // `::text` cast above, so it's always decoded as a string.
+                // Everything else was selected with an `::text` cast above,
+                // so it's always decoded as a string.
                 _ => null_or_value(row.try_get::<Option<String>, _>("value")?),
             };
             Ok::<DistinctValue, sqlx::Error>(DistinctValue { value, count })
@@ -466,12 +486,17 @@ pub fn suggested_spatial_index_sql(schema: &str, table: &str, geometry: &str) ->
 /// Estimates the number of distinct values for a column based on PostgreSQL's
 /// `n_distinct` statistic. Positive values are used directly; negative values
 /// are interpreted as a proportion of reltuples (e.g., -0.5 means 50% are distinct).
+/// The result is floored at 0: an unvacuumed table on PG14+ can report
+/// `reltuples = -1`, which would otherwise combine with a negative
+/// `n_distinct` to produce a negative estimate that silently fails the
+/// cardinality guard open (a negative number is never `> server_max * 3`).
 pub fn estimate_from_n_distinct(n_distinct: f64, reltuples: f64) -> i64 {
-    if n_distinct >= 0.0 {
+    let estimate = if n_distinct >= 0.0 {
         n_distinct.round() as i64
     } else {
         (-n_distinct * reltuples).round() as i64
-    }
+    };
+    estimate.max(0)
 }
 
 /// Checks whether a data type (udt) is allowed for distinct value queries.
