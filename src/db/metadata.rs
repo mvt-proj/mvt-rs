@@ -355,6 +355,54 @@ pub async fn query_distinct_values(
     })
 }
 
+/// Estimates the number of distinct values for `field` on `schema.table`
+/// using PostgreSQL's `pg_stats.n_distinct` statistic (via
+/// `estimate_from_n_distinct`). Returns `Ok(None)` when there is no matching
+/// `pg_stats` row — e.g. the column has never been `ANALYZE`d, or `table` is
+/// a view (views aren't analyzed and have no `pg_stats` entries).
+pub async fn estimate_distinct_count(
+    database_id: &str,
+    schema: &str,
+    table: &str,
+    field: &str,
+) -> AppResult<Option<i64>> {
+    let pg_pool: PgPool = get_db_registry()
+        .get_pool(database_id)
+        .ok_or(AppError::DatabaseError("DB not found".to_string()))?
+        .clone();
+
+    let sql = r#"
+        SELECT s.n_distinct, c.reltuples
+        FROM pg_stats s
+        JOIN pg_class c ON c.relname = s.tablename
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = s.schemaname
+        WHERE s.schemaname = $1 AND s.tablename = $2 AND s.attname = $3
+    "#;
+
+    let row = sqlx::query(sql)
+        .bind(schema)
+        .bind(table)
+        .bind(field)
+        .fetch_optional(&pg_pool)
+        .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    // `pg_stats.n_distinct` and `pg_class.reltuples` are Postgres `real`
+    // (float4), not `double precision` (float8). sqlx's strict type
+    // decoding requires matching the exact SQL type, so decode as `f32`
+    // and widen to `f64` (lossless) before calling `estimate_from_n_distinct`.
+    let n_distinct: f32 = row.try_get("n_distinct")?;
+    let reltuples: f32 = row.try_get("reltuples")?;
+
+    Ok(Some(estimate_from_n_distinct(
+        n_distinct as f64,
+        reltuples as f64,
+    )))
+}
+
 /// Checks whether `geometry` on `schema.table` is covered by a spatial index
 /// (GiST, SP-GiST or BRIN). Advisory only: if the relation can't be found in
 /// the catalog, defaults to `has_index: true` so a lookup edge case doesn't
