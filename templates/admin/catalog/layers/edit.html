@@ -243,6 +243,22 @@
           </div>
         </div>
 
+        <!-- zoom_simplify -->
+        <div class="mb-4">
+          <label class="label" for="zoom_simplify">{{ base.translate["zoom-simplify"] }}</label>
+          <div class="mt-1">
+            <input class="input" type="text" name="zoom_simplify" id="zoom_simplify" value="{{ layer.get_zoom_simplify() }}" required>
+          </div>
+        </div>
+
+        <!-- simplify_tolerance -->
+        <div class="mb-4">
+          <label class="label" for="simplify_tolerance">{{ base.translate["simplify-tolerance"] }}</label>
+          <div class="mt-1">
+            <input class="input" type="text" name="simplify_tolerance" id="simplify_tolerance" value="{{ layer.get_simplify_tolerance() }}" required>
+          </div>
+        </div>
+
         <!-- buffer_do_not_simplify -->
         <div class="mb-4">
           <label class="label" for="buffer_do_not_simplify">{{ base.translate["buffer-higher-zoom"] }}</label>
