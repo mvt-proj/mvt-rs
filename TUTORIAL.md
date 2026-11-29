@@ -240,6 +240,21 @@ The label point is computed once per feature (not per tile), so a large polygon 
 
 Editing a layer's configuration (including toggling **Label layer**) automatically invalidates its server-side tile cache, so the next request regenerates tiles with the new sub-layer. If a client (QGIS, a browser-based style editor, etc.) still doesn't show the labels after that, check the client's own network cache first — it may be reusing a previously fetched tile or TileJSON response.
 
+### Simplifying Heavy Geometries at Low Zoom
+
+A layer with vertex-heavy geometries — administrative boundaries, a province-wide (or state-wide) cadastral parcel layer, coastlines, anything dissolved or imported from OpenStreetMap — pays a real cost at zoomed-out levels: every vertex still has to be transformed, clipped and encoded into the tile even though most of that detail collapses into a handful of pixels once rendered. Two fields, available when creating or editing a layer, let you trade that detail for smaller, cheaper tiles at low zoom:
+
+- **Simplify below zoom** (`zoom_simplify`): the zoom level below which the server simplifies the geometry before building the tile. `0` (the default) disables simplification entirely — every existing layer keeps behaving exactly as before until you opt in.
+- **Simplify tolerance (m)** (`simplify_tolerance`): how aggressively to simplify, in meters. The server reprojects the geometry to EPSG:3857 first, so this value means the same thing regardless of the layer's source SRID. The default is `10`.
+
+For example, a layer covering every cadastral parcel in a province or state is fine to browse at `z0`-`z9` as a dense overview — nobody is reading individual parcel boundaries at that zoom, they're looking at the shape of the whole territory. Setting **Simplify below zoom** to `10` and **Simplify tolerance (m)** to `20` means: below zoom 10, collapse any geometry detail finer than ~20 meters before encoding the tile; at zoom 10 and above (where someone actually zooms in to inspect a parcel) tiles are built from the full, unsimplified geometry as always. The heavier and more detailed the source geometry, the bigger the win — a simple layer with few vertices per feature will see little to no difference either way, so there's no harm in leaving it enabled with a sensible default even if you're not sure it's needed.
+
+Internally the server uses `ST_SimplifyPreserveTopology` (not plain `ST_Simplify`), which avoids producing self-intersecting or otherwise invalid polygons — important for layers built from dissolved unions or OSM data, which often contain small topology defects to begin with.
+
+This is unrelated to **Zoom threshold for new Buffer/Extent** (covered next): that setting controls *precision* (how exactly a feature's boundary is drawn, for example so the "identify" tool doesn't pick a neighboring parcel by mistake when you click near an edge), while **Simplify below zoom** controls *vertex count* for rendering/transfer cost at overview zooms. They operate on different, independent zoom ranges and can be tuned together without conflict.
+
+As with every other layer setting, saving a change to either field automatically invalidates that layer's server-side tile cache.
+
 ## Consuming Tiles
 
 Your layer is published — now let's consume it from clients. MVT Server exposes *vector tiles* through three types of *sources*, plus a TileJSON document per layer so clients can configure themselves automatically.

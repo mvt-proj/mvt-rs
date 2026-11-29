@@ -240,6 +240,21 @@ El punto de la etiqueta se calcula una sola vez por feature (no por tile), así 
 
 Editar la configuración de una capa (incluido activar/desactivar **Label layer**) invalida automáticamente su caché de tiles del lado del servidor, así que la próxima solicitud regenera los tiles con la nueva sub-capa. Si un cliente (QGIS, un editor de estilos basado en navegador, etc.) sigue sin mostrar las etiquetas después de eso, revisá primero la caché de red propia del cliente — puede estar reutilizando un tile o una respuesta de TileJSON que ya había descargado antes.
 
+### Simplificar geometrías pesadas en zooms bajos
+
+Una capa con geometrías de muchos vértices — límites administrativos, el parcelario catastral completo de una provincia o estado, costas, cualquier cosa disuelta o importada de OpenStreetMap — tiene un costo real en los niveles de zoom alejados: cada vértice se transforma, recorta y codifica en el tile aunque la mayor parte de ese detalle termine colapsando en unos pocos píxeles al renderizarse. Dos campos, disponibles al crear o editar una capa, permiten cambiar ese detalle por tiles más chicos y baratos en zoom bajo:
+
+- **Simplify below zoom** (`zoom_simplify`): el nivel de zoom por debajo del cual el servidor simplifica la geometría antes de armar el tile. `0` (el valor por defecto) deshabilita la simplificación por completo — cualquier capa existente sigue comportándose exactamente igual que antes hasta que la activés.
+- **Simplify tolerance (m)** (`simplify_tolerance`): qué tan agresiva es la simplificación, en metros. El servidor reproyecta la geometría a EPSG:3857 antes de simplificar, así que este valor significa lo mismo sin importar el SRID de origen de la capa. El valor por defecto es `10`.
+
+Por ejemplo, una capa que cubre todas las parcelas catastrales de una provincia o estado se puede navegar sin problema entre `z0` y `z9` como vista general densa — a ese zoom nadie está leyendo los límites de una parcela individual, se está mirando la forma del territorio completo. Configurar **Simplify below zoom** en `10` y **Simplify tolerance (m)** en `20` significa: por debajo del zoom 10, colapsar cualquier detalle de geometría más fino que ~20 metros antes de codificar el tile; en zoom 10 en adelante (cuando alguien efectivamente se acerca para inspeccionar una parcela) los tiles se construyen con la geometría completa y sin simplificar, como siempre. Cuanto más pesada y detallada sea la geometría de origen, mayor la ganancia — una capa simple con pocos vértices por feature va a notar poca o ninguna diferencia, así que no hay problema en dejarlo activado con un valor por defecto razonable aunque no estés seguro de necesitarlo.
+
+Internamente el servidor usa `ST_SimplifyPreserveTopology` (no `ST_Simplify` directo), que evita generar polígonos autointersectados o inválidos — importante para capas armadas a partir de uniones disueltas o datos de OSM, que frecuentemente ya tienen pequeños defectos de topología de por sí.
+
+Esto no tiene relación con **Zoom threshold for new Buffer/Extent** (cubierto a continuación): ese ajuste controla la *precisión* (qué tan exacto se dibuja el borde de un feature, por ejemplo para que la herramienta "identificar" no seleccione por error a la parcela vecina al hacer click cerca de un borde), mientras que **Simplify below zoom** controla la *cantidad de vértices* por motivos de costo de renderizado/transferencia en zooms de vista general. Operan sobre rangos de zoom distintos e independientes, y se pueden ajustar juntos sin conflicto.
+
+Como con cualquier otro ajuste de capa, guardar un cambio en cualquiera de estos dos campos invalida automáticamente la caché de tiles de esa capa del lado del servidor.
+
 ## Consumiendo Tiles
 
 Tu capa está publicada — ahora vamos a consumirla desde distintos clientes. MVT Server expone *vector tiles* a través de tres tipos de *fuentes*, además de un documento TileJSON por capa para que los clientes se configuren automáticamente.
