@@ -1675,7 +1675,7 @@ mod tests {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(crate::get_jwt_secret().as_bytes()),
+            &EncodingKey::from_secret(crate::get_jwt_secret().as_bytes()).unwrap(),
         )
         .unwrap()
     }

@@ -230,11 +230,10 @@ pub async fn get_request_user(
     if authorization.starts_with("Bearer ") {
         let token = authorization.trim_start_matches("Bearer ").trim();
         let jwt_secret = get_jwt_secret();
-        if let Ok(data) = jsonwebtoken::decode::<JwtClaims>(
-            token,
-            &jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes()),
-            &jsonwebtoken::Validation::default(),
-        ) {
+        if let Ok(key) = jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes())
+            && let Ok(data) =
+                jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default())
+        {
             let auth = get_auth().await.read().await;
             if let Some(user) = auth.get_user_by_id(&data.claims.id) {
                 return (
@@ -288,13 +287,14 @@ pub async fn validate_user_groups(
     if authorization.starts_with("Bearer ") {
         let token = authorization.trim_start_matches("Bearer ").trim();
         let jwt_secret = get_jwt_secret();
-        let token_data = jsonwebtoken::decode::<JwtClaims>(
-            token,
-            &jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes()),
-            &jsonwebtoken::Validation::default(),
-        );
+        let token_data = jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes())
+            .ok()
+            .and_then(|key| {
+                jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default())
+                    .ok()
+            });
 
-        if let Ok(data) = token_data
+        if let Some(data) = token_data
             && let Some(user) = auth.get_user_by_id(&data.claims.id)
         {
             let user_group_ids: std::collections::HashSet<_> =

@@ -401,7 +401,7 @@ impl Auth {
                 let token = jsonwebtoken::encode(
                     &jsonwebtoken::Header::default(),
                     &claim,
-                    &EncodingKey::from_secret(jwt_secret.as_bytes()),
+                    &EncodingKey::from_secret(jwt_secret.as_bytes())?,
                 )?;
                 return Ok(token);
             }

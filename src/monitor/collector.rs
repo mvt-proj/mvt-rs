@@ -20,7 +20,13 @@ pub async fn start_system_monitor() {
     let pid_num = std::process::id() as usize;
     let pid = Pid::from(pid_num);
 
-    let mut sys = System::new_all();
+    let mut sys = match System::new_all() {
+        Ok(sys) => sys,
+        Err(err) => {
+            tracing::warn!("System metrics unavailable: {err}");
+            return;
+        }
+    };
 
     let mut last_cpu_time: Option<(f64, f64)> = None;
     let mut last_wall_time = Instant::now();
