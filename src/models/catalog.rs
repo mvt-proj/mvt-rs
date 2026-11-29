@@ -38,8 +38,14 @@ pub struct Layer {
     pub extent: Option<u32>,
     pub zmin: Option<u32>,
     pub zmax: Option<u32>,
-    /// zmax_do_not_simplify: maximum z value from which the buffer and extent will not use and will use the value of buffer_do_not_simplify and extent_do_not_simplify
-    pub zmax_do_not_simplify: Option<u32>,
+    /// zoom_full_detail: zoom level at/above which `buffer_do_not_simplify`
+    /// and `extent_do_not_simplify` are used instead of `buffer`/`extent`.
+    /// Exists to keep the "identify" click tool precise on irregular
+    /// parcels at high zoom: a looser buffer/extent (fine for overview
+    /// rendering at low zoom) can bleed a neighboring parcel's geometry
+    /// into the clicked tile or round its boundary, causing the wrong
+    /// feature to be picked.
+    pub zoom_full_detail: Option<u32>,
     pub buffer_do_not_simplify: Option<u32>,
     pub extent_do_not_simplify: Option<u32>,
     pub clip_geom: Option<bool>,
@@ -86,8 +92,8 @@ impl Layer {
         self.zmax.unwrap_or(22)
     }
 
-    pub fn get_zmax_do_not_simplify(&self) -> u32 {
-        self.zmax_do_not_simplify.unwrap_or(16)
+    pub fn get_zoom_full_detail(&self) -> u32 {
+        self.zoom_full_detail.unwrap_or(16)
     }
 
     pub fn get_buffer_do_not_simplify(&self) -> u32 {
@@ -172,8 +178,8 @@ impl Layer {
         rows += &row("Zoom min", &self.get_zmin().to_string());
         rows += &row("Zoom max", &self.get_zmax().to_string());
         rows += &row(
-            "Zmax no-simplify",
-            &self.get_zmax_do_not_simplify().to_string(),
+            "Full detail from zoom",
+            &self.get_zoom_full_detail().to_string(),
         );
         rows += &row(
             "Buffer no-simplify",
@@ -418,7 +424,7 @@ mod tests {
             extent: None,
             zmin: None,
             zmax: None,
-            zmax_do_not_simplify: None,
+            zoom_full_detail: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,

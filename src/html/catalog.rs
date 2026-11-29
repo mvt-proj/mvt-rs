@@ -159,7 +159,7 @@ mod tests {
             extent: None,
             zmin: None,
             zmax: None,
-            zmax_do_not_simplify: None,
+            zoom_full_detail: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,

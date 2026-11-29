@@ -58,7 +58,7 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
         let extent: Option<i32> = row.get("extent");
         let zmin: Option<i32> = row.get("zmin");
         let zmax: Option<i32> = row.get("zmax");
-        let zmax_do_not_simplify: Option<i32> = row.get("zmax_do_not_simplify");
+        let zoom_full_detail: Option<i32> = row.get("zoom_full_detail");
         let buffer_do_not_simplify: Option<i32> = row.get("buffer_do_not_simplify");
         let extent_do_not_simplify: Option<i32> = row.get("extent_do_not_simplify");
         let clip_geom: Option<bool> = row.get("clip_geom");
@@ -118,7 +118,7 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
             extent: extent.map(|v| v as u32),
             zmin: zmin.map(|v| v as u32),
             zmax: zmax.map(|v| v as u32),
-            zmax_do_not_simplify: zmax_do_not_simplify.map(|v| v as u32),
+            zoom_full_detail: zoom_full_detail.map(|v| v as u32),
             buffer_do_not_simplify: buffer_do_not_simplify.map(|v| v as u32),
             extent_do_not_simplify: extent_do_not_simplify.map(|v| v as u32),
             clip_geom,
@@ -143,7 +143,7 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     sqlx::query(
         "INSERT INTO layers (
             id, category, geometry, name, alias, description, schema, table_name, fields, filter, srid, geom,
-            label_layer, sql_mode, buffer, extent, zmin, zmax, zmax_do_not_simplify,
+            label_layer, sql_mode, buffer, extent, zmin, zmax, zoom_full_detail,
             buffer_do_not_simplify, extent_do_not_simplify, clip_geom,
             delete_cache_on_start, max_cache_age, max_records, published, database_id, url, groups
         ) VALUES (
@@ -168,7 +168,7 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.extent)
     .bind(layer.zmin)
     .bind(layer.zmax)
-    .bind(layer.zmax_do_not_simplify)
+    .bind(layer.zoom_full_detail)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -219,7 +219,7 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
         "UPDATE layers SET
             category = ?, geometry = ?, name = ?, alias = ?, description = ?, schema = ?, table_name = ?, fields = ?,
             filter = ?, srid = ?, geom = ?, label_layer = ?, sql_mode = ?, buffer = ?, extent = ?, zmin = ?,
-            zmax = ?, zmax_do_not_simplify = ?, buffer_do_not_simplify = ?,
+            zmax = ?, zoom_full_detail = ?, buffer_do_not_simplify = ?,
             extent_do_not_simplify = ?, clip_geom = ?, delete_cache_on_start = ?,
             max_cache_age = ?, max_records = ?, published = ?, database_id = ?, url = ?, groups = ? WHERE id = ?",
     )
@@ -240,7 +240,7 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.extent)
     .bind(layer.zmin)
     .bind(layer.zmax)
-    .bind(layer.zmax_do_not_simplify)
+    .bind(layer.zoom_full_detail)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -443,7 +443,7 @@ mod tests {
             extent: None,
             zmin: None,
             zmax: None,
-            zmax_do_not_simplify: None,
+            zoom_full_detail: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,
@@ -480,5 +480,16 @@ mod tests {
 
         let layers = get_layers(Some(&pool)).await.unwrap();
         assert_eq!(layers[0].max_records, Some(0));
+    }
+
+    #[tokio::test]
+    async fn create_layer_round_trips_zoom_full_detail() {
+        let pool = in_memory_pool().await;
+        let mut layer = test_layer("l1");
+        layer.zoom_full_detail = Some(12);
+        create_layer(Some(&pool), layer).await.unwrap();
+
+        let layers = get_layers(Some(&pool)).await.unwrap();
+        assert_eq!(layers[0].zoom_full_detail, Some(12));
     }
 }

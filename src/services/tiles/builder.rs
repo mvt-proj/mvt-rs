@@ -151,8 +151,8 @@ pub async fn query_database(
 
     let (buffer, extent) = if z
         >= layer_conf
-            .zmax_do_not_simplify
-            .unwrap_or(DEFAULT_ZMAX_DO_NOT_SIMPLIFY)
+            .zoom_full_detail
+            .unwrap_or(DEFAULT_ZOOM_FULL_DETAIL)
     {
         (
             layer_conf.buffer_do_not_simplify.unwrap_or(DEFAULT_BUFFER),
