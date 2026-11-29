@@ -73,12 +73,50 @@ fn label_geometry_expr(geometry: &str, geom: &str) -> Option<String> {
 /// Geometry expression fed into `ST_AsMVTGeom`. Below `zoom_simplify` (and
 /// only when it's enabled, i.e. > 0), wraps the transformed geometry in
 /// `ST_SimplifyPreserveTopology` using `simplify_tolerance` (meters).
+/// `ST_MakeValid` guards against `ST_SimplifyPreserveTopology` raising on
+/// self-intersecting/invalid source geometry (common in dissolved unions
+/// and OSM imports — exactly the data this feature targets). A non-finite
+/// or negative tolerance (bad admin input, never user/request input) falls
+/// back to `DEFAULT_SIMPLIFY_TOLERANCE` instead of reaching Postgres, where
+/// it would error (non-finite: invalid numeric literal; negative:
+/// `ST_SimplifyPreserveTopology` raises `IllegalArgumentException`).
 fn mvt_geom_expr(geom: &str, z: u32, zoom_simplify: u32, simplify_tolerance: f64) -> String {
     if zoom_simplify > 0 && z < zoom_simplify {
-        format!("ST_SimplifyPreserveTopology(ST_Transform({geom}, 3857), {simplify_tolerance})")
+        let tolerance = if simplify_tolerance.is_finite() && simplify_tolerance >= 0.0 {
+            simplify_tolerance
+        } else {
+            DEFAULT_SIMPLIFY_TOLERANCE
+        };
+        format!(
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform({geom}, 3857)), {tolerance})"
+        )
     } else {
         format!("ST_Transform({geom}, 3857)")
     }
+}
+
+/// Fills the SQL template's placeholders. Factored out of `run_layer_query`
+/// so the real call shape (argument order, real `mvt_geom_expr()` output)
+/// is directly unit-testable without a database connection.
+#[allow(clippy::too_many_arguments)]
+fn render_sql(
+    sql_template: &str,
+    fields: &str,
+    schema: &str,
+    table: &str,
+    geom_expr: &str,
+    mvt_geom_expr: &str,
+    query_placeholder: Option<&str>,
+    limit_clause: &str,
+) -> String {
+    sql_template
+        .replace("{fields}", fields)
+        .replace("{schema}", schema)
+        .replace("{table}", table)
+        .replace("{geom}", geom_expr)
+        .replace("{mvt_geom}", mvt_geom_expr)
+        .replace("{query_placeholder}", query_placeholder.unwrap_or(""))
+        .replace("{limit_placeholder}", limit_clause)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -103,14 +141,16 @@ async fn run_layer_query(
     where_clause: &str,
     bindings: &[String],
 ) -> AppResult<Vec<u8>> {
-    let sql_query = sql_template
-        .replace("{fields}", fields)
-        .replace("{schema}", schema)
-        .replace("{table}", table)
-        .replace("{geom}", geom_expr)
-        .replace("{mvt_geom}", mvt_geom_expr)
-        .replace("{query_placeholder}", query_placeholder.unwrap_or(""))
-        .replace("{limit_placeholder}", limit_clause);
+    let sql_query = render_sql(
+        sql_template,
+        fields,
+        schema,
+        table,
+        geom_expr,
+        mvt_geom_expr,
+        query_placeholder,
+        limit_clause,
+    );
 
     let mut query_builder = sqlx::query_as::<_, (Option<Vec<u8>>,)>(sqlx::AssertSqlSafe(sql_query))
         .bind(z as i32)
@@ -378,7 +418,7 @@ mod tests {
     fn mvt_geom_expr_below_threshold_wraps_with_simplify() {
         assert_eq!(
             mvt_geom_expr("geom", 9, 10, 10.0),
-            "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 10)"
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 10)"
         );
     }
 
@@ -394,7 +434,27 @@ mod tests {
     fn mvt_geom_expr_zero_tolerance_still_formats() {
         assert_eq!(
             mvt_geom_expr("geom", 0, 10, 0.0),
-            "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 0)"
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 0)"
+        );
+    }
+
+    #[test]
+    fn mvt_geom_expr_negative_tolerance_falls_back_to_default() {
+        assert_eq!(
+            mvt_geom_expr("geom", 5, 10, -3.0),
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 10)"
+        );
+    }
+
+    #[test]
+    fn mvt_geom_expr_non_finite_tolerance_falls_back_to_default() {
+        assert_eq!(
+            mvt_geom_expr("geom", 5, 10, f64::NAN),
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 10)"
+        );
+        assert_eq!(
+            mvt_geom_expr("geom", 5, 10, f64::INFINITY),
+            "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 10)"
         );
     }
 
@@ -406,7 +466,7 @@ mod tests {
             .replace("{table}", "t")
             .replace(
                 "{mvt_geom}",
-                "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 10)",
+                "ST_SimplifyPreserveTopology(ST_MakeValid(ST_Transform(geom, 3857)), 10)",
             )
             .replace("{geom}", "geom")
             .replace("{query_placeholder}", "")
@@ -414,6 +474,30 @@ mod tests {
 
         assert!(sql.contains("WHERE geom && ST_Transform"));
         assert!(sql.contains("AND geom IS NOT NULL"));
+        assert!(sql.contains("ST_AsMVTGeom(\n                        ST_SimplifyPreserveTopology"));
+    }
+
+    /// Exercises the exact `render_sql` call `run_layer_query` makes — real
+    /// `geom_expr`/`mvt_geom_expr` argument positions, real `mvt_geom_expr()`
+    /// output — rather than a hand-written substitute, so swapping the two
+    /// adjacent `&str` parameters would make this test fail.
+    #[test]
+    fn render_sql_wiring_never_puts_simplified_expr_in_the_filter() {
+        let mvt_geom = mvt_geom_expr("geom", 5, 10, 10.0);
+        let sql = render_sql(
+            build_sql_template("CTE"),
+            "id",
+            "s",
+            "t",
+            "geom",
+            &mvt_geom,
+            None,
+            "",
+        );
+
+        assert!(sql.contains("WHERE geom && ST_Transform"));
+        assert!(sql.contains("AND geom IS NOT NULL"));
+        assert!(!sql.contains("WHERE ST_SimplifyPreserveTopology"));
         assert!(sql.contains("ST_AsMVTGeom(\n                        ST_SimplifyPreserveTopology"));
     }
 }
