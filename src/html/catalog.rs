@@ -160,6 +160,8 @@ mod tests {
             zmin: None,
             zmax: None,
             zoom_full_detail: None,
+            zoom_simplify: None,
+            simplify_tolerance: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,

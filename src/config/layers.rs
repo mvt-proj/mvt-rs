@@ -59,6 +59,8 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
         let zmin: Option<i32> = row.get("zmin");
         let zmax: Option<i32> = row.get("zmax");
         let zoom_full_detail: Option<i32> = row.get("zoom_full_detail");
+        let zoom_simplify: Option<i32> = row.get("zoom_simplify");
+        let simplify_tolerance: Option<f64> = row.get("simplify_tolerance");
         let buffer_do_not_simplify: Option<i32> = row.get("buffer_do_not_simplify");
         let extent_do_not_simplify: Option<i32> = row.get("extent_do_not_simplify");
         let clip_geom: Option<bool> = row.get("clip_geom");
@@ -119,6 +121,8 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
             zmin: zmin.map(|v| v as u32),
             zmax: zmax.map(|v| v as u32),
             zoom_full_detail: zoom_full_detail.map(|v| v as u32),
+            zoom_simplify: zoom_simplify.map(|v| v as u32),
+            simplify_tolerance,
             buffer_do_not_simplify: buffer_do_not_simplify.map(|v| v as u32),
             extent_do_not_simplify: extent_do_not_simplify.map(|v| v as u32),
             clip_geom,
@@ -143,11 +147,11 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     sqlx::query(
         "INSERT INTO layers (
             id, category, geometry, name, alias, description, schema, table_name, fields, filter, srid, geom,
-            label_layer, sql_mode, buffer, extent, zmin, zmax, zoom_full_detail,
+            label_layer, sql_mode, buffer, extent, zmin, zmax, zoom_full_detail, zoom_simplify, simplify_tolerance,
             buffer_do_not_simplify, extent_do_not_simplify, clip_geom,
             delete_cache_on_start, max_cache_age, max_records, published, database_id, url, groups
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )",
     )
     .bind(&layer.id)
@@ -169,6 +173,8 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.zmin)
     .bind(layer.zmax)
     .bind(layer.zoom_full_detail)
+    .bind(layer.zoom_simplify)
+    .bind(layer.simplify_tolerance)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -219,7 +225,7 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
         "UPDATE layers SET
             category = ?, geometry = ?, name = ?, alias = ?, description = ?, schema = ?, table_name = ?, fields = ?,
             filter = ?, srid = ?, geom = ?, label_layer = ?, sql_mode = ?, buffer = ?, extent = ?, zmin = ?,
-            zmax = ?, zoom_full_detail = ?, buffer_do_not_simplify = ?,
+            zmax = ?, zoom_full_detail = ?, zoom_simplify = ?, simplify_tolerance = ?, buffer_do_not_simplify = ?,
             extent_do_not_simplify = ?, clip_geom = ?, delete_cache_on_start = ?,
             max_cache_age = ?, max_records = ?, published = ?, database_id = ?, url = ?, groups = ? WHERE id = ?",
     )
@@ -241,6 +247,8 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.zmin)
     .bind(layer.zmax)
     .bind(layer.zoom_full_detail)
+    .bind(layer.zoom_simplify)
+    .bind(layer.simplify_tolerance)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -444,6 +452,8 @@ mod tests {
             zmin: None,
             zmax: None,
             zoom_full_detail: None,
+            zoom_simplify: None,
+            simplify_tolerance: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,
@@ -491,5 +501,18 @@ mod tests {
 
         let layers = get_layers(Some(&pool)).await.unwrap();
         assert_eq!(layers[0].zoom_full_detail, Some(12));
+    }
+
+    #[tokio::test]
+    async fn create_layer_round_trips_zoom_simplify_fields() {
+        let pool = in_memory_pool().await;
+        let mut layer = test_layer("l1");
+        layer.zoom_simplify = Some(10);
+        layer.simplify_tolerance = Some(25.5);
+        create_layer(Some(&pool), layer).await.unwrap();
+
+        let layers = get_layers(Some(&pool)).await.unwrap();
+        assert_eq!(layers[0].zoom_simplify, Some(10));
+        assert_eq!(layers[0].simplify_tolerance, Some(25.5));
     }
 }

@@ -2,3 +2,5 @@ pub const DEFAULT_BUFFER: u32 = 256;
 pub const DEFAULT_EXTENT: u32 = 4096;
 pub const DEFAULT_SRID: u32 = 4326;
 pub const DEFAULT_ZOOM_FULL_DETAIL: u32 = 16;
+pub const DEFAULT_ZOOM_SIMPLIFY: u32 = 0;
+pub const DEFAULT_SIMPLIFY_TOLERANCE: f64 = 10.0;

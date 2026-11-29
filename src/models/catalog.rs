@@ -1,7 +1,8 @@
 use crate::{
     auth::Group,
-    config::layers::{
-        create_layer, delete_layer, get_layers, switch_layer_published, update_layer,
+    config::{
+        consts::{DEFAULT_SIMPLIFY_TOLERANCE, DEFAULT_ZOOM_SIMPLIFY},
+        layers::{create_layer, delete_layer, get_layers, switch_layer_published, update_layer},
     },
     error::AppResult,
     models::category::Category,
@@ -46,6 +47,12 @@ pub struct Layer {
     /// into the clicked tile or round its boundary, causing the wrong
     /// feature to be picked.
     pub zoom_full_detail: Option<u32>,
+    /// zoom_simplify: when `z < zoom_simplify`, the geometry fed into
+    /// `ST_AsMVTGeom` is wrapped in `ST_SimplifyPreserveTopology` using
+    /// `simplify_tolerance` (meters, applied after `ST_Transform(geom,
+    /// 3857)`). `0` or unset disables this.
+    pub zoom_simplify: Option<u32>,
+    pub simplify_tolerance: Option<f64>,
     pub buffer_do_not_simplify: Option<u32>,
     pub extent_do_not_simplify: Option<u32>,
     pub clip_geom: Option<bool>,
@@ -94,6 +101,14 @@ impl Layer {
 
     pub fn get_zoom_full_detail(&self) -> u32 {
         self.zoom_full_detail.unwrap_or(16)
+    }
+
+    pub fn get_zoom_simplify(&self) -> u32 {
+        self.zoom_simplify.unwrap_or(DEFAULT_ZOOM_SIMPLIFY)
+    }
+
+    pub fn get_simplify_tolerance(&self) -> f64 {
+        self.simplify_tolerance.unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE)
     }
 
     pub fn get_buffer_do_not_simplify(&self) -> u32 {
@@ -180,6 +195,11 @@ impl Layer {
         rows += &row(
             "Full detail from zoom",
             &self.get_zoom_full_detail().to_string(),
+        );
+        rows += &row("Simplify below zoom", &self.get_zoom_simplify().to_string());
+        rows += &row(
+            "Simplify tolerance (m)",
+            &self.get_simplify_tolerance().to_string(),
         );
         rows += &row(
             "Buffer no-simplify",
@@ -425,6 +445,8 @@ mod tests {
             zmin: None,
             zmax: None,
             zoom_full_detail: None,
+            zoom_simplify: None,
+            simplify_tolerance: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,
@@ -444,5 +466,12 @@ mod tests {
             html.contains("mvt://services/tiles/public:parcels/{z}/{x}/{y}.pbf"),
             "expected the mvt:// style-reference token in {html}"
         );
+    }
+
+    #[test]
+    fn simplify_getters_default_when_unset() {
+        let layer = test_layer();
+        assert_eq!(layer.get_zoom_simplify(), 0);
+        assert_eq!(layer.get_simplify_tolerance(), 10.0);
     }
 }
