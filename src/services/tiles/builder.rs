@@ -26,7 +26,7 @@ pub fn build_sql_template(sql_mode: &str) -> &'static str {
                 SELECT
                     {fields},
                     ST_AsMVTGeom(
-                        ST_Transform({geom}, 3857),
+                        {mvt_geom},
                         ST_TileEnvelope($1, $2, $3),
                         $4, $5, $6
                     ) AS geom
@@ -45,7 +45,7 @@ pub fn build_sql_template(sql_mode: &str) -> &'static str {
                 SELECT
                     {fields},
                     ST_AsMVTGeom(
-                        ST_Transform({geom}, 3857),
+                        {mvt_geom},
                         ST_TileEnvelope($1, $2, $3),
                         $4, $5, $6
                     ) AS geom
@@ -70,6 +70,17 @@ fn label_geometry_expr(geometry: &str, geom: &str) -> Option<String> {
     }
 }
 
+/// Geometry expression fed into `ST_AsMVTGeom`. Below `zoom_simplify` (and
+/// only when it's enabled, i.e. > 0), wraps the transformed geometry in
+/// `ST_SimplifyPreserveTopology` using `simplify_tolerance` (meters).
+fn mvt_geom_expr(geom: &str, z: u32, zoom_simplify: u32, simplify_tolerance: f64) -> String {
+    if zoom_simplify > 0 && z < zoom_simplify {
+        format!("ST_SimplifyPreserveTopology(ST_Transform({geom}, 3857), {simplify_tolerance})")
+    } else {
+        format!("ST_Transform({geom}, 3857)")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_layer_query(
     pg_pool: &PgPool,
@@ -78,6 +89,7 @@ async fn run_layer_query(
     schema: &str,
     table: &str,
     geom_expr: &str,
+    mvt_geom_expr: &str,
     query_placeholder: Option<&str>,
     limit_clause: &str,
     x: u32,
@@ -96,6 +108,7 @@ async fn run_layer_query(
         .replace("{schema}", schema)
         .replace("{table}", table)
         .replace("{geom}", geom_expr)
+        .replace("{mvt_geom}", mvt_geom_expr)
         .replace("{query_placeholder}", query_placeholder.unwrap_or(""))
         .replace("{limit_placeholder}", limit_clause);
 
@@ -174,6 +187,15 @@ pub async fn query_database(
 
     let sql_template = build_sql_template(&sql_mode);
 
+    let main_mvt_geom = mvt_geom_expr(
+        &geom,
+        z,
+        layer_conf.zoom_simplify.unwrap_or(DEFAULT_ZOOM_SIMPLIFY),
+        layer_conf
+            .simplify_tolerance
+            .unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE),
+    );
+
     let main_query = run_layer_query(
         &pg_pool,
         sql_template,
@@ -181,6 +203,7 @@ pub async fn query_database(
         &schema,
         &table,
         &geom,
+        &main_mvt_geom,
         query_placeholder.as_deref(),
         &limit_clause,
         x,
@@ -203,6 +226,7 @@ pub async fn query_database(
     let tile = match &label_expr {
         Some(expr) => {
             let label_name = format!("{name}_labels");
+            let label_mvt_geom = format!("ST_Transform({expr}, 3857)");
             let label_query = run_layer_query(
                 &pg_pool,
                 sql_template,
@@ -210,6 +234,7 @@ pub async fn query_database(
                 &schema,
                 &table,
                 expr,
+                &label_mvt_geom,
                 query_placeholder.as_deref(),
                 &limit_clause,
                 x,
@@ -342,5 +367,53 @@ mod tests {
     #[test]
     fn label_geometry_expr_none_for_points() {
         assert_eq!(label_geometry_expr("points", "geom"), None);
+    }
+
+    #[test]
+    fn mvt_geom_expr_disabled_matches_pre_existing_sql() {
+        assert_eq!(mvt_geom_expr("geom", 5, 0, 10.0), "ST_Transform(geom, 3857)");
+    }
+
+    #[test]
+    fn mvt_geom_expr_below_threshold_wraps_with_simplify() {
+        assert_eq!(
+            mvt_geom_expr("geom", 9, 10, 10.0),
+            "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 10)"
+        );
+    }
+
+    #[test]
+    fn mvt_geom_expr_at_threshold_boundary_is_not_simplified() {
+        assert_eq!(
+            mvt_geom_expr("geom", 10, 10, 10.0),
+            "ST_Transform(geom, 3857)"
+        );
+    }
+
+    #[test]
+    fn mvt_geom_expr_zero_tolerance_still_formats() {
+        assert_eq!(
+            mvt_geom_expr("geom", 0, 10, 0.0),
+            "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 0)"
+        );
+    }
+
+    #[test]
+    fn cte_template_keeps_filter_on_raw_geom_when_mvt_geom_is_simplified() {
+        let sql = build_sql_template("CTE")
+            .replace("{fields}", "id")
+            .replace("{schema}", "s")
+            .replace("{table}", "t")
+            .replace(
+                "{mvt_geom}",
+                "ST_SimplifyPreserveTopology(ST_Transform(geom, 3857), 10)",
+            )
+            .replace("{geom}", "geom")
+            .replace("{query_placeholder}", "")
+            .replace("{limit_placeholder}", "");
+
+        assert!(sql.contains("WHERE geom && ST_Transform"));
+        assert!(sql.contains("AND geom IS NOT NULL"));
+        assert!(sql.contains("ST_AsMVTGeom(\n                        ST_SimplifyPreserveTopology"));
     }
 }
