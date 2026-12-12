@@ -196,8 +196,9 @@ rather than fail. The user asked for whatever optimizations make sense; all
 items here are my calls:
 
 - `GROUP BY` aggregation instead of window functions over full rows.
-- Attribute columns are not read for points that end up in clusters
-  (two-stage query above).
+- Attributes are carried through a single table scan rather than a two-stage
+  query: the source may be a view, and PostgreSQL views have no `ctid` to
+  re-fetch rows by in a second stage.
 - The spatial index is still used (`&&` on the source geometry, in its own
   SRID).
 - Tiles are cached like any other tile, so the cost is paid once per tile

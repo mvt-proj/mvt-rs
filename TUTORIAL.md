@@ -257,6 +257,73 @@ This is unrelated to **Zoom threshold for new Buffer/Extent** (covered next): th
 
 As with every other layer setting, saving a change to either field automatically invalidates that layer's server-side tile cache.
 
+### Clustering Dense Points
+
+A `points` layer with many thousands of features turns into an unreadable blob of overlapping dots at low zoom, and every one of those points still has to be encoded into the tile. **Point clustering** makes the server merge nearby points into a single cluster point, so the tile stays small and the map stays legible. It is only available for `points` layers, and it is off by default. Four fields control it:
+
+- **Cluster points** (`point_clustering`): `yes` or `no` (the default). Nothing else below has any effect while this is `no`.
+- **Cluster radius (px)** (`point_cluster_radius`): the size of a clustering cell in screen pixels. The default is `50`.
+- **Minimum points per cluster** (`point_cluster_min_points`): how many points a cell needs before it becomes a cluster. The default is `2`; any value below `2` is treated as `2`.
+- **Stop clustering at zoom** (`point_cluster_max_zoom`, optional): from this zoom level on, points are never clustered. Leave it empty to cluster at every zoom where the density calls for it.
+
+How it works: each tile is divided into a grid aligned to the tile borders, with `round(512 / radius)` cells per side (a radius of `50` gives a 10x10 grid). A cell holding at least **Minimum points per cluster** points is replaced by one point at the centroid of its members, carrying a single attribute, `point_count`. Points in cells below the minimum are emitted unchanged, with all their configured attributes. Note that the zoom level does not decide anything by itself: it is the *density per cell* that does. A sparse area stays as individual points even at low zoom, and a dense one is clustered until you reach **Stop clustering at zoom**.
+
+A few details worth knowing:
+
+- Clusters near a tile border are drawn in both neighboring tiles (the tile buffer makes sure of it), but their counts are never split or doubled — the same cluster shows the same `point_count` on either side.
+- `max_records` is ignored while clustering is active, since clustering is what keeps the tile small. Query-string filters and Lua plugin filters are applied *before* the points are grouped, so a filtered map clusters only the points that match.
+- When clustering is enabled, the layer's TileJSON lists `point_count` (a Number) among its fields.
+- A source column literally named `point_count` is dropped from clustered tiles, so it can't be confused with the cluster count.
+- A MultiPoint feature counts as a single feature (its representative point).
+
+To style the result, use three MapLibre layers on the same `source-layer`: one for the cluster circles, one for the count labels, and one for the points that were not clustered. Replace `my-source` and `my_points` with your source name and layer name:
+
+```json
+[
+  {
+    "id": "points-clusters",
+    "type": "circle",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["has", "point_count"],
+    "paint": {
+      "circle-color": "#2a7de1",
+      "circle-opacity": 0.8,
+      "circle-radius": ["step", ["get", "point_count"], 14, 10, 20, 100, 28]
+    }
+  },
+  {
+    "id": "points-cluster-count",
+    "type": "symbol",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["has", "point_count"],
+    "layout": {
+      "text-field": ["get", "point_count"],
+      "text-size": 12
+    },
+    "paint": {
+      "text-color": "#ffffff"
+    }
+  },
+  {
+    "id": "points-single",
+    "type": "circle",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["!", ["has", "point_count"]],
+    "paint": {
+      "circle-color": "#e1572a",
+      "circle-radius": 5
+    }
+  }
+]
+```
+
+If your style uses `text-field` with a font, remember to configure glyphs as described in the [Glyphs](#glyphs) section.
+
+For tables with millions of points, clustering still has to read every point inside the tile's extent, so help the server out: set a minimum zoom (`zmin`) on the layer so the heaviest overview tiles are never requested, or publish a (materialized) view that already pre-filters or thins the table. Tiles are cached like any other, so the cost is paid once per tile. As with every other layer setting, saving a change to any of these fields invalidates that layer's server-side tile cache.
+
 ## Consuming Tiles
 
 Your layer is published — now let's consume it from clients. MVT Server exposes *vector tiles* through three types of *sources*, plus a TileJSON document per layer so clients can configure themselves automatically.

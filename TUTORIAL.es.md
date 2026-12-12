@@ -257,6 +257,73 @@ Esto no tiene relación con **Zoom threshold for new Buffer/Extent** (cubierto a
 
 Como con cualquier otro ajuste de capa, guardar un cambio en cualquiera de estos dos campos invalida automáticamente la caché de tiles de esa capa del lado del servidor.
 
+### Agrupar puntos densos
+
+Una capa de `points` con muchos miles de features se convierte en una mancha ilegible de puntos superpuestos en zoom bajo, y cada uno de esos puntos igual tiene que codificarse en el tile. El **agrupamiento de puntos** (point clustering) hace que el servidor fusione los puntos cercanos en un único punto de grupo, así el tile se mantiene chico y el mapa legible. Solo está disponible para capas de `points` y viene desactivado por defecto. Lo controlan cuatro campos:
+
+- **Cluster points** (`point_clustering`): `yes` o `no` (el valor por defecto). Mientras sea `no`, ninguno de los otros campos tiene efecto.
+- **Cluster radius (px)** (`point_cluster_radius`): el tamaño de una celda de agrupamiento en píxeles de pantalla. El valor por defecto es `50`.
+- **Minimum points per cluster** (`point_cluster_min_points`): cuántos puntos necesita una celda para convertirse en un grupo. El valor por defecto es `2`; cualquier valor menor que `2` se trata como `2`.
+- **Stop clustering at zoom** (`point_cluster_max_zoom`, opcional): desde este nivel de zoom en adelante los puntos nunca se agrupan. Dejalo vacío para agrupar en todos los zooms donde la densidad lo justifique.
+
+Cómo funciona: cada tile se divide en una grilla alineada con los bordes del tile, con `round(512 / radio)` celdas por lado (un radio de `50` da una grilla de 10x10). Una celda con al menos **Minimum points per cluster** puntos se reemplaza por un único punto ubicado en el centroide de sus miembros, que lleva un solo atributo, `point_count`. Los puntos en celdas por debajo del mínimo se emiten sin cambios, con todos sus atributos configurados. Tené en cuenta que el nivel de zoom no decide nada por sí solo: lo que decide es la *densidad por celda*. Una zona poco densa sigue mostrando puntos individuales incluso en zoom bajo, y una densa se agrupa hasta llegar a **Stop clustering at zoom**.
+
+Algunos detalles que conviene conocer:
+
+- Los grupos cercanos al borde de un tile se dibujan en ambos tiles vecinos (el buffer del tile lo garantiza), pero sus conteos nunca se parten ni se duplican — el mismo grupo muestra el mismo `point_count` de un lado y del otro.
+- `max_records` se ignora mientras el agrupamiento está activo, ya que es el agrupamiento lo que mantiene chico el tile. Los filtros por query string y los filtros de plugins Lua se aplican *antes* de agrupar, de modo que un mapa filtrado agrupa solo los puntos que coinciden.
+- Cuando el agrupamiento está habilitado, el TileJSON de la capa lista `point_count` (de tipo Number) entre sus campos.
+- Una columna de origen que se llame literalmente `point_count` se descarta de los tiles agrupados, para que no se confunda con el conteo del grupo.
+- Un feature MultiPoint cuenta como un único feature (su punto representativo).
+
+Para darle estilo al resultado, usá tres capas de MapLibre sobre el mismo `source-layer`: una para los círculos de los grupos, una para las etiquetas con el conteo y una para los puntos que no se agruparon. Reemplazá `my-source` y `my_points` por el nombre de tu source y de tu capa:
+
+```json
+[
+  {
+    "id": "points-clusters",
+    "type": "circle",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["has", "point_count"],
+    "paint": {
+      "circle-color": "#2a7de1",
+      "circle-opacity": 0.8,
+      "circle-radius": ["step", ["get", "point_count"], 14, 10, 20, 100, 28]
+    }
+  },
+  {
+    "id": "points-cluster-count",
+    "type": "symbol",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["has", "point_count"],
+    "layout": {
+      "text-field": ["get", "point_count"],
+      "text-size": 12
+    },
+    "paint": {
+      "text-color": "#ffffff"
+    }
+  },
+  {
+    "id": "points-single",
+    "type": "circle",
+    "source": "my-source",
+    "source-layer": "my_points",
+    "filter": ["!", ["has", "point_count"]],
+    "paint": {
+      "circle-color": "#e1572a",
+      "circle-radius": 5
+    }
+  }
+]
+```
+
+Si tu estilo usa `text-field` con una fuente, acordate de configurar los glifos como se describe en la sección [Glifos](#glifos).
+
+Para tablas con millones de puntos, el agrupamiento igual tiene que leer todos los puntos dentro de la extensión del tile, así que ayudá al servidor: configurá un zoom mínimo (`zmin`) en la capa para que nunca se pidan los tiles de vista general más pesados, o publicá una vista (materializada) que ya filtre o reduzca la tabla. Los tiles se cachean como cualquier otro, por lo que el costo se paga una sola vez por tile. Como con cualquier otro ajuste de capa, guardar un cambio en cualquiera de estos campos invalida la caché de tiles de esa capa del lado del servidor.
+
 ## Consumiendo Tiles
 
 Tu capa está publicada — ahora vamos a consumirla desde distintos clientes. MVT Server expone *vector tiles* a través de tres tipos de *fuentes*, además de un documento TileJSON por capa para que los clientes se configuren automáticamente.
