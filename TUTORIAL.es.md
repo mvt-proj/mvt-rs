@@ -275,6 +275,7 @@ Algunos detalles que conviene conocer:
 - Cuando el agrupamiento está habilitado, el TileJSON de la capa lista `point_count` (de tipo Number) entre sus campos.
 - Una columna de origen que se llame literalmente `point_count` se descarta de los tiles agrupados, para que no se confunda con el conteo del grupo.
 - Un feature MultiPoint cuenta como un único feature (su punto representativo).
+- El agrupamiento requiere PostgreSQL 12 o posterior, porque la query agrupada usa CTEs `MATERIALIZED`, así que necesitás esa versión como mínimo.
 
 Para darle estilo al resultado, usá tres capas de MapLibre sobre el mismo `source-layer`: una para los círculos de los grupos, una para las etiquetas con el conteo y una para los puntos que no se agruparon. Reemplazá `my-source` y `my_points` por el nombre de tu source y de tu capa:
 

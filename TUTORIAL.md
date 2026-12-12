@@ -275,6 +275,7 @@ A few details worth knowing:
 - When clustering is enabled, the layer's TileJSON lists `point_count` (a Number) among its fields.
 - A source column literally named `point_count` is dropped from clustered tiles, so it can't be confused with the cluster count.
 - A MultiPoint feature counts as a single feature (its representative point).
+- Clustering requires PostgreSQL 12 or later, since the clustered query uses `MATERIALIZED` CTEs.
 
 To style the result, use three MapLibre layers on the same `source-layer`: one for the cluster circles, one for the count labels, and one for the points that were not clustered. Replace `my-source` and `my_points` with your source name and layer name:
 

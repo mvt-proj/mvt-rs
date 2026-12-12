@@ -155,12 +155,14 @@ fn render_clustered_sql(
     format!(
         r#"
             WITH keyed AS MATERIALIZED (
-                SELECT {keyed_fields}ST_Transform({geom}, 3857) AS __mvt_g,
-                    ST_PointOnSurface(ST_Transform({geom}, 3857)) AS __mvt_p
-                FROM "{schema}"."{table}"
-                WHERE {geom} && ST_Transform(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), $7)
-                    AND {geom} IS NOT NULL
-                    {placeholder}
+                SELECT *, ST_PointOnSurface(__mvt_g) AS __mvt_p
+                FROM (
+                    SELECT {keyed_fields}ST_Transform({geom}, 3857) AS __mvt_g
+                    FROM "{schema}"."{table}"
+                    WHERE {geom} && ST_Transform(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), $7)
+                        AND {geom} IS NOT NULL
+                        {placeholder}
+                ) AS __mvt_src
             ), keyed2 AS (
                 SELECT *,
                     floor((ST_X(__mvt_p) + {WORLD}) / {cell})::bigint AS __mvt_cx,
@@ -698,6 +700,16 @@ mod tests {
         for bind in ["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8"] {
             assert!(sql.contains(bind), "{bind} missing: {sql}");
         }
+    }
+
+    #[test]
+    fn clustered_sql_transforms_geometry_once() {
+        let (sql, _) = clustered(&["name"], None, 2);
+        assert_eq!(sql.matches("ST_Transform(geom, 3857)").count(), 1, "{sql}");
+        assert!(
+            sql.contains("ST_PointOnSurface(__mvt_g) AS __mvt_p"),
+            "{sql}"
+        );
     }
 
     #[test]

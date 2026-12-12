@@ -57,8 +57,9 @@ pub struct Layer {
     pub zoom_simplify: Option<u32>,
     pub simplify_tolerance: Option<f64>,
     /// point_clustering: when true and `geometry == "points"`, points are
-    /// aggregated into grid-cell clusters at low zoom (see
-    /// `point_cluster_max_zoom`). Defaults to false when absent so a catalog
+    /// aggregated into grid-cell clusters wherever a cell is dense enough;
+    /// density per cell decides at every zoom, optionally capped by
+    /// `point_cluster_max_zoom`. Defaults to false when absent so a catalog
     /// snapshot serialized by an older instance still deserializes during a
     /// rolling upgrade.
     #[serde(default)]
