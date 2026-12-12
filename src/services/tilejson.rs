@@ -106,6 +106,11 @@ pub fn build_tilejson(
         ((minzoom + maxzoom) / 2) as f64,
     ];
 
+    let mut fields = fields;
+    if layer.point_clustering && layer.geometry == "points" {
+        fields.insert("point_count".to_string(), "Number".to_string());
+    }
+
     let mut vector_layers = vec![VectorLayer {
         id: layer.name.clone(),
         description: description.clone(),
@@ -444,6 +449,37 @@ mod tests {
         );
 
         assert_eq!(doc.vector_layers.len(), 1);
+    }
+
+    #[test]
+    fn tilejson_adds_point_count_when_clustering() {
+        let mut layer = test_layer();
+        layer.geometry = "points".to_string();
+        layer.point_clustering = true;
+        layer.point_cluster_max_zoom = Some(10);
+
+        let doc = build_tilejson(&layer, [0.0, 0.0, 1.0, 1.0], BTreeMap::new(), "http://h");
+
+        assert_eq!(
+            doc.vector_layers[0]
+                .fields
+                .get("point_count")
+                .map(String::as_str),
+            Some("Number")
+        );
+    }
+
+    #[test]
+    fn tilejson_no_point_count_when_clustering_off_or_not_points() {
+        let mut layer = test_layer();
+        layer.geometry = "points".to_string();
+        let doc = build_tilejson(&layer, [0.0, 0.0, 1.0, 1.0], BTreeMap::new(), "http://h");
+        assert!(!doc.vector_layers[0].fields.contains_key("point_count"));
+
+        let mut layer = test_layer();
+        layer.point_clustering = true;
+        let doc = build_tilejson(&layer, [0.0, 0.0, 1.0, 1.0], BTreeMap::new(), "http://h");
+        assert!(!doc.vector_layers[0].fields.contains_key("point_count"));
     }
 
     #[test]

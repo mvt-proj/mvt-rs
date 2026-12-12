@@ -40,6 +40,19 @@ struct EditLayerTemplate {
     base: BaseTemplateData,
 }
 
+/// Optional number inputs are submitted as an empty string when left blank;
+/// treat that as "not set" instead of a parse error.
+fn blank_as_none<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Serialize, Deserialize, Extractible, Debug)]
 #[salvo(extract(default_source(from = "body")))]
 struct NewLayer<'a> {
@@ -65,6 +78,13 @@ struct NewLayer<'a> {
     zoom_full_detail: Option<u32>,
     zoom_simplify: Option<u32>,
     simplify_tolerance: Option<f64>,
+    point_clustering: Option<bool>,
+    #[serde(default, deserialize_with = "blank_as_none")]
+    point_cluster_radius: Option<u32>,
+    #[serde(default, deserialize_with = "blank_as_none")]
+    point_cluster_min_points: Option<u32>,
+    #[serde(default, deserialize_with = "blank_as_none")]
+    point_cluster_max_zoom: Option<u32>,
     buffer_do_not_simplify: Option<u32>,
     extent_do_not_simplify: Option<u32>,
     clip_geom: Option<bool>,
@@ -190,10 +210,10 @@ pub async fn create_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> A
         zoom_full_detail: layer_form.zoom_full_detail,
         zoom_simplify: layer_form.zoom_simplify,
         simplify_tolerance: layer_form.simplify_tolerance,
-        point_clustering: false,
-        point_cluster_radius: None,
-        point_cluster_min_points: None,
-        point_cluster_max_zoom: None,
+        point_clustering: layer_form.point_clustering.unwrap_or(false),
+        point_cluster_radius: layer_form.point_cluster_radius,
+        point_cluster_min_points: layer_form.point_cluster_min_points,
+        point_cluster_max_zoom: layer_form.point_cluster_max_zoom,
         buffer_do_not_simplify: layer_form.buffer_do_not_simplify,
         extent_do_not_simplify: layer_form.extent_do_not_simplify,
         clip_geom: layer_form.clip_geom,
@@ -271,10 +291,10 @@ pub async fn update_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> A
         zoom_full_detail: layer_form.zoom_full_detail,
         zoom_simplify: layer_form.zoom_simplify,
         simplify_tolerance: layer_form.simplify_tolerance,
-        point_clustering: false,
-        point_cluster_radius: None,
-        point_cluster_min_points: None,
-        point_cluster_max_zoom: None,
+        point_clustering: layer_form.point_clustering.unwrap_or(false),
+        point_cluster_radius: layer_form.point_cluster_radius,
+        point_cluster_min_points: layer_form.point_cluster_min_points,
+        point_cluster_max_zoom: layer_form.point_cluster_max_zoom,
         buffer_do_not_simplify: layer_form.buffer_do_not_simplify,
         extent_do_not_simplify: layer_form.extent_do_not_simplify,
         clip_geom: layer_form.clip_geom,
@@ -367,4 +387,54 @@ pub async fn delete_layer_cache<'a>(res: &mut Response, req: &mut Request) -> Ap
 
     res.render(Redirect::other("/admin/catalog"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use salvo::test::{ResponseExt, TestClient};
+
+    #[handler]
+    async fn echo(res: &mut Response, form: NewLayer<'_>) {
+        res.render(format!(
+            "{:?}|{:?}|{:?}|{:?}",
+            form.point_clustering,
+            form.point_cluster_radius,
+            form.point_cluster_min_points,
+            form.point_cluster_max_zoom
+        ));
+    }
+
+    async fn post(body: &str) -> String {
+        let service = Service::new(Router::with_path("l").post(echo));
+        let mut resp = TestClient::post("http://127.0.0.1:5800/l")
+            .add_header("content-type", "application/x-www-form-urlencoded", true)
+            .raw_form(body.to_string())
+            .send(&service)
+            .await;
+        resp.take_string().await.unwrap()
+    }
+
+    const BASE: &str = "id=i&category=c&database_id=d&geometry=points&name=n&alias=a&description=&schema=s&table=t&fields=a&published=true";
+
+    #[tokio::test]
+    async fn form_without_point_cluster_keys_yields_defaults() {
+        assert_eq!(post(BASE).await, "None|None|None|None");
+    }
+
+    #[tokio::test]
+    async fn form_with_empty_point_cluster_numbers_yields_none() {
+        let body = format!(
+            "{BASE}&point_clustering=false&point_cluster_radius=&point_cluster_min_points=&point_cluster_max_zoom="
+        );
+        assert_eq!(post(&body).await, "Some(false)|None|None|None");
+    }
+
+    #[tokio::test]
+    async fn form_reads_point_cluster_values() {
+        let body = format!(
+            "{BASE}&point_clustering=true&point_cluster_radius=40&point_cluster_min_points=3&point_cluster_max_zoom=12"
+        );
+        assert_eq!(post(&body).await, "Some(true)|Some(40)|Some(3)|Some(12)");
+    }
 }

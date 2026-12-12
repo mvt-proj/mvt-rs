@@ -60,6 +60,42 @@
           <p class="help is-info">{{ base.translate["info-label-layer"] }}</p>
         </div>
 
+        <!-- point clustering (points only) -->
+        <div id="point_cluster_group">
+          <div class="mb-4">
+            <label class="label" for="point_clustering">{{ base.translate["point-clustering"] }}</label>
+            <div class="mt-1">
+              <label class="radio">
+                <input type="radio" name="point_clustering" id="point_clustering_true" value="true" {% if layer.point_clustering %}checked{% endif %} />
+                {{ base.translate["yes"] }}
+              </label>
+              <label class="radio">
+                <input type="radio" name="point_clustering" id="point_clustering_false" value="false" {% if !layer.point_clustering %}checked{% endif %} />
+                {{ base.translate["no"] }}
+              </label>
+            </div>
+            <p class="help is-info">{{ base.translate["info-point-clustering"] }}</p>
+          </div>
+          <div class="mb-4">
+            <label class="label" for="point_cluster_radius">{{ base.translate["point-cluster-radius"] }}</label>
+            <div class="mt-1">
+              <input class="input" type="number" min="1" name="point_cluster_radius" id="point_cluster_radius" value="{{ layer.get_point_cluster_radius() }}" />
+            </div>
+          </div>
+          <div class="mb-4">
+            <label class="label" for="point_cluster_min_points">{{ base.translate["point-cluster-min-points"] }}</label>
+            <div class="mt-1">
+              <input class="input" type="number" min="2" name="point_cluster_min_points" id="point_cluster_min_points" value="{{ layer.get_point_cluster_min_points() }}" />
+            </div>
+          </div>
+          <div class="mb-4">
+            <label class="label" for="point_cluster_max_zoom">{{ base.translate["point-cluster-max-zoom"] }}</label>
+            <div class="mt-1">
+              <input class="input" type="number" min="0" max="22" name="point_cluster_max_zoom" id="point_cluster_max_zoom" value="{% if let Some(z) = layer.point_cluster_max_zoom %}{{ z }}{% endif %}" />
+            </div>
+          </div>
+        </div>
+
         <!-- name -->
         <div class="mb-4">
           <label class="label" for="name">{{ base.translate["name"] }}</label>
@@ -383,6 +419,7 @@
     if (isPoints) {
       document.getElementById('label_layer_false').checked = true;
     }
+    document.getElementById('point_cluster_group').hidden = !isPoints;
   }
   toggleLabelLayer();
 

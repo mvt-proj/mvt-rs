@@ -64,6 +64,11 @@ struct NewLayerRequest {
     zoom_full_detail: Option<u32>,
     zoom_simplify: Option<u32>,
     simplify_tolerance: Option<f64>,
+    #[serde(default)]
+    point_clustering: bool,
+    point_cluster_radius: Option<u32>,
+    point_cluster_min_points: Option<u32>,
+    point_cluster_max_zoom: Option<u32>,
     buffer_do_not_simplify: Option<u32>,
     extent_do_not_simplify: Option<u32>,
     clip_geom: Option<bool>,
@@ -111,10 +116,10 @@ pub async fn create_layer(res: &mut Response, layer_form: NewLayerRequest) -> Ap
         zoom_full_detail: layer_form.zoom_full_detail,
         zoom_simplify: layer_form.zoom_simplify,
         simplify_tolerance: layer_form.simplify_tolerance,
-        point_clustering: false,
-        point_cluster_radius: None,
-        point_cluster_min_points: None,
-        point_cluster_max_zoom: None,
+        point_clustering: layer_form.point_clustering,
+        point_cluster_radius: layer_form.point_cluster_radius,
+        point_cluster_min_points: layer_form.point_cluster_min_points,
+        point_cluster_max_zoom: layer_form.point_cluster_max_zoom,
         buffer_do_not_simplify: layer_form.buffer_do_not_simplify,
         extent_do_not_simplify: layer_form.extent_do_not_simplify,
         clip_geom: layer_form.clip_geom,
@@ -158,6 +163,11 @@ struct UpdateLayerRequest {
     zoom_full_detail: Option<u32>,
     zoom_simplify: Option<u32>,
     simplify_tolerance: Option<f64>,
+    #[serde(default)]
+    point_clustering: bool,
+    point_cluster_radius: Option<u32>,
+    point_cluster_min_points: Option<u32>,
+    point_cluster_max_zoom: Option<u32>,
     buffer_do_not_simplify: Option<u32>,
     extent_do_not_simplify: Option<u32>,
     clip_geom: Option<bool>,
@@ -217,10 +227,10 @@ pub async fn update_layer(res: &mut Response, layer_form: UpdateLayerRequest) ->
         zoom_full_detail: layer_form.zoom_full_detail,
         zoom_simplify: layer_form.zoom_simplify,
         simplify_tolerance: layer_form.simplify_tolerance,
-        point_clustering: false,
-        point_cluster_radius: None,
-        point_cluster_min_points: None,
-        point_cluster_max_zoom: None,
+        point_clustering: layer_form.point_clustering,
+        point_cluster_radius: layer_form.point_cluster_radius,
+        point_cluster_min_points: layer_form.point_cluster_min_points,
+        point_cluster_max_zoom: layer_form.point_cluster_max_zoom,
         buffer_do_not_simplify: layer_form.buffer_do_not_simplify,
         extent_do_not_simplify: layer_form.extent_do_not_simplify,
         clip_geom: layer_form.clip_geom,
@@ -433,5 +443,39 @@ mod tests {
     #[test]
     fn cardinality_guard_does_not_trip_when_no_estimate_available() {
         assert!(!cardinality_guard_exceeded(None, 100));
+    }
+
+    fn base_payload(extra: &str) -> String {
+        format!(
+            r#"{{"category":"c","database_id":"d","geometry":"points","name":"n","alias":"","description":"","schema":"public","table":"t","fields":["a"],"published":true{extra}}}"#
+        )
+    }
+
+    #[test]
+    fn new_layer_request_defaults_point_clustering_off() {
+        let req: NewLayerRequest = serde_json::from_str(&base_payload("")).unwrap();
+        assert!(!req.point_clustering);
+        assert_eq!(req.point_cluster_radius, None);
+        assert_eq!(req.point_cluster_min_points, None);
+        assert_eq!(req.point_cluster_max_zoom, None);
+    }
+
+    #[test]
+    fn new_layer_request_reads_point_clustering_values() {
+        let extra = r#","point_clustering":true,"point_cluster_radius":40,"point_cluster_min_points":3,"point_cluster_max_zoom":12"#;
+        let req: NewLayerRequest = serde_json::from_str(&base_payload(extra)).unwrap();
+        assert!(req.point_clustering);
+        assert_eq!(req.point_cluster_radius, Some(40));
+        assert_eq!(req.point_cluster_min_points, Some(3));
+        assert_eq!(req.point_cluster_max_zoom, Some(12));
+    }
+
+    #[test]
+    fn update_layer_request_reads_point_clustering_values() {
+        let extra = r#","id":"x","point_clustering":true,"point_cluster_radius":40"#;
+        let req: UpdateLayerRequest = serde_json::from_str(&base_payload(extra)).unwrap();
+        assert!(req.point_clustering);
+        assert_eq!(req.point_cluster_radius, Some(40));
+        assert_eq!(req.point_cluster_max_zoom, None);
     }
 }
