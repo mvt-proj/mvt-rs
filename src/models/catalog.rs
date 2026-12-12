@@ -1,7 +1,10 @@
 use crate::{
     auth::Group,
     config::{
-        consts::{DEFAULT_SIMPLIFY_TOLERANCE, DEFAULT_ZOOM_SIMPLIFY},
+        consts::{
+            DEFAULT_POINT_CLUSTER_MIN_POINTS, DEFAULT_POINT_CLUSTER_RADIUS,
+            DEFAULT_SIMPLIFY_TOLERANCE, DEFAULT_ZOOM_SIMPLIFY,
+        },
         layers::{create_layer, delete_layer, get_layers, switch_layer_published, update_layer},
     },
     error::AppResult,
@@ -53,6 +56,21 @@ pub struct Layer {
     /// 3857)`). `0` or unset disables this.
     pub zoom_simplify: Option<u32>,
     pub simplify_tolerance: Option<f64>,
+    /// point_clustering: when true and `geometry == "points"`, points are
+    /// aggregated into grid-cell clusters at low zoom (see
+    /// `point_cluster_max_zoom`). Defaults to false when absent so a catalog
+    /// snapshot serialized by an older instance still deserializes during a
+    /// rolling upgrade.
+    #[serde(default)]
+    pub point_clustering: bool,
+    /// point_cluster_radius: cluster cell size in screen pixels (default 50).
+    pub point_cluster_radius: Option<u32>,
+    /// point_cluster_min_points: minimum points for a cell to become a
+    /// cluster (default 2; values below 2 are treated as 2).
+    pub point_cluster_min_points: Option<u32>,
+    /// point_cluster_max_zoom: clustering applies only below this zoom;
+    /// unset means no cap.
+    pub point_cluster_max_zoom: Option<u32>,
     pub buffer_do_not_simplify: Option<u32>,
     pub extent_do_not_simplify: Option<u32>,
     pub clip_geom: Option<bool>,
@@ -108,7 +126,19 @@ impl Layer {
     }
 
     pub fn get_simplify_tolerance(&self) -> f64 {
-        self.simplify_tolerance.unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE)
+        self.simplify_tolerance
+            .unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE)
+    }
+
+    pub fn get_point_cluster_radius(&self) -> u32 {
+        self.point_cluster_radius
+            .unwrap_or(DEFAULT_POINT_CLUSTER_RADIUS)
+    }
+
+    pub fn get_point_cluster_min_points(&self) -> u32 {
+        self.point_cluster_min_points
+            .unwrap_or(DEFAULT_POINT_CLUSTER_MIN_POINTS)
+            .max(2)
     }
 
     pub fn get_buffer_do_not_simplify(&self) -> u32 {
@@ -200,6 +230,24 @@ impl Layer {
         rows += &row(
             "Simplify tolerance (m)",
             &self.get_simplify_tolerance().to_string(),
+        );
+        rows += &row(
+            "Point clustering",
+            &badge(&self.point_clustering.to_string()),
+        );
+        rows += &row(
+            "Cluster radius (px)",
+            &self.get_point_cluster_radius().to_string(),
+        );
+        rows += &row(
+            "Cluster min points",
+            &self.get_point_cluster_min_points().to_string(),
+        );
+        rows += &row(
+            "Cluster max zoom",
+            &self
+                .point_cluster_max_zoom
+                .map_or_else(|| "-".to_string(), |z| z.to_string()),
         );
         rows += &row(
             "Buffer no-simplify",
@@ -447,6 +495,10 @@ mod tests {
             zoom_full_detail: None,
             zoom_simplify: None,
             simplify_tolerance: None,
+            point_clustering: false,
+            point_cluster_radius: None,
+            point_cluster_min_points: None,
+            point_cluster_max_zoom: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,
@@ -473,5 +525,16 @@ mod tests {
         let layer = test_layer();
         assert_eq!(layer.get_zoom_simplify(), 0);
         assert_eq!(layer.get_simplify_tolerance(), 10.0);
+    }
+
+    #[test]
+    fn point_cluster_min_points_floors_at_two() {
+        let mut layer = test_layer();
+        for v in [Some(0), Some(1), None] {
+            layer.point_cluster_min_points = v;
+            assert_eq!(layer.get_point_cluster_min_points(), 2);
+        }
+        layer.point_cluster_min_points = Some(7);
+        assert_eq!(layer.get_point_cluster_min_points(), 7);
     }
 }

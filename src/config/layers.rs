@@ -61,6 +61,10 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
         let zoom_full_detail: Option<i32> = row.get("zoom_full_detail");
         let zoom_simplify: Option<i32> = row.get("zoom_simplify");
         let simplify_tolerance: Option<f64> = row.get("simplify_tolerance");
+        let point_clustering: bool = row.get("point_clustering");
+        let point_cluster_radius: Option<i32> = row.get("point_cluster_radius");
+        let point_cluster_min_points: Option<i32> = row.get("point_cluster_min_points");
+        let point_cluster_max_zoom: Option<i32> = row.get("point_cluster_max_zoom");
         let buffer_do_not_simplify: Option<i32> = row.get("buffer_do_not_simplify");
         let extent_do_not_simplify: Option<i32> = row.get("extent_do_not_simplify");
         let clip_geom: Option<bool> = row.get("clip_geom");
@@ -123,6 +127,10 @@ pub async fn get_layers(pool: Option<&SqlitePool>) -> Result<Vec<Layer>, sqlx::E
             zoom_full_detail: zoom_full_detail.map(|v| v as u32),
             zoom_simplify: zoom_simplify.map(|v| v as u32),
             simplify_tolerance,
+            point_clustering,
+            point_cluster_radius: point_cluster_radius.map(|v| v as u32),
+            point_cluster_min_points: point_cluster_min_points.map(|v| v as u32),
+            point_cluster_max_zoom: point_cluster_max_zoom.map(|v| v as u32),
             buffer_do_not_simplify: buffer_do_not_simplify.map(|v| v as u32),
             extent_do_not_simplify: extent_do_not_simplify.map(|v| v as u32),
             clip_geom,
@@ -148,10 +156,11 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
         "INSERT INTO layers (
             id, category, geometry, name, alias, description, schema, table_name, fields, filter, srid, geom,
             label_layer, sql_mode, buffer, extent, zmin, zmax, zoom_full_detail, zoom_simplify, simplify_tolerance,
+            point_clustering, point_cluster_radius, point_cluster_min_points, point_cluster_max_zoom,
             buffer_do_not_simplify, extent_do_not_simplify, clip_geom,
             delete_cache_on_start, max_cache_age, max_records, published, database_id, url, groups
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )",
     )
     .bind(&layer.id)
@@ -175,6 +184,10 @@ pub async fn create_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.zoom_full_detail)
     .bind(layer.zoom_simplify)
     .bind(layer.simplify_tolerance)
+    .bind(layer.point_clustering)
+    .bind(layer.point_cluster_radius)
+    .bind(layer.point_cluster_min_points)
+    .bind(layer.point_cluster_max_zoom)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -225,7 +238,9 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
         "UPDATE layers SET
             category = ?, geometry = ?, name = ?, alias = ?, description = ?, schema = ?, table_name = ?, fields = ?,
             filter = ?, srid = ?, geom = ?, label_layer = ?, sql_mode = ?, buffer = ?, extent = ?, zmin = ?,
-            zmax = ?, zoom_full_detail = ?, zoom_simplify = ?, simplify_tolerance = ?, buffer_do_not_simplify = ?,
+            zmax = ?, zoom_full_detail = ?, zoom_simplify = ?, simplify_tolerance = ?,
+            point_clustering = ?, point_cluster_radius = ?, point_cluster_min_points = ?, point_cluster_max_zoom = ?,
+            buffer_do_not_simplify = ?,
             extent_do_not_simplify = ?, clip_geom = ?, delete_cache_on_start = ?,
             max_cache_age = ?, max_records = ?, published = ?, database_id = ?, url = ?, groups = ? WHERE id = ?",
     )
@@ -249,6 +264,10 @@ pub async fn update_layer(pool: Option<&SqlitePool>, layer: Layer) -> Result<(),
     .bind(layer.zoom_full_detail)
     .bind(layer.zoom_simplify)
     .bind(layer.simplify_tolerance)
+    .bind(layer.point_clustering)
+    .bind(layer.point_cluster_radius)
+    .bind(layer.point_cluster_min_points)
+    .bind(layer.point_cluster_max_zoom)
     .bind(layer.buffer_do_not_simplify)
     .bind(layer.extent_do_not_simplify)
     .bind(layer.clip_geom)
@@ -454,6 +473,10 @@ mod tests {
             zoom_full_detail: None,
             zoom_simplify: None,
             simplify_tolerance: None,
+            point_clustering: false,
+            point_cluster_radius: None,
+            point_cluster_min_points: None,
+            point_cluster_max_zoom: None,
             buffer_do_not_simplify: None,
             extent_do_not_simplify: None,
             clip_geom: None,
@@ -514,5 +537,60 @@ mod tests {
         let layers = get_layers(Some(&pool)).await.unwrap();
         assert_eq!(layers[0].zoom_simplify, Some(10));
         assert_eq!(layers[0].simplify_tolerance, Some(25.5));
+    }
+
+    #[test]
+    fn layer_deserializes_without_point_clustering_key() {
+        let mut value = serde_json::to_value(test_layer("l1")).unwrap();
+        let obj = value.as_object_mut().unwrap();
+        for key in [
+            "point_clustering",
+            "point_cluster_radius",
+            "point_cluster_min_points",
+            "point_cluster_max_zoom",
+        ] {
+            obj.remove(key);
+        }
+        let layer: Layer = serde_json::from_value(value).unwrap();
+        assert!(!layer.point_clustering);
+        assert_eq!(layer.point_cluster_radius, None);
+        assert_eq!(layer.point_cluster_min_points, None);
+        assert_eq!(layer.point_cluster_max_zoom, None);
+    }
+
+    #[tokio::test]
+    async fn create_layer_round_trips_point_cluster_fields() {
+        let pool = in_memory_pool().await;
+        let mut layer = test_layer("l1");
+        layer.point_clustering = true;
+        layer.point_cluster_radius = Some(80);
+        layer.point_cluster_min_points = Some(5);
+        layer.point_cluster_max_zoom = Some(17);
+        create_layer(Some(&pool), layer).await.unwrap();
+
+        let layers = get_layers(Some(&pool)).await.unwrap();
+        assert!(layers[0].point_clustering);
+        assert_eq!(layers[0].point_cluster_radius, Some(80));
+        assert_eq!(layers[0].point_cluster_min_points, Some(5));
+        assert_eq!(layers[0].point_cluster_max_zoom, Some(17));
+    }
+
+    #[tokio::test]
+    async fn update_layer_round_trips_point_cluster_fields() {
+        let pool = in_memory_pool().await;
+        create_layer(Some(&pool), test_layer("l1")).await.unwrap();
+
+        let mut layer = test_layer("l1");
+        layer.point_clustering = true;
+        layer.point_cluster_radius = Some(80);
+        layer.point_cluster_min_points = Some(5);
+        layer.point_cluster_max_zoom = Some(17);
+        update_layer(Some(&pool), layer).await.unwrap();
+
+        let layers = get_layers(Some(&pool)).await.unwrap();
+        assert!(layers[0].point_clustering);
+        assert_eq!(layers[0].point_cluster_radius, Some(80));
+        assert_eq!(layers[0].point_cluster_min_points, Some(5));
+        assert_eq!(layers[0].point_cluster_max_zoom, Some(17));
     }
 }
