@@ -254,4 +254,45 @@ mod tests {
             "expected the resolved glyphs URL in {html}"
         );
     }
+
+    fn render_layer_preview(geometry_kind: &str, point_clustering: bool) -> String {
+        let mut layer = crate::models::catalog::tests::test_layer();
+        layer.geometry = if geometry_kind == "circle" {
+            "points".to_string()
+        } else {
+            "polygons".to_string()
+        };
+        layer.point_clustering = point_clustering;
+        MapLayerTemplate {
+            geometry: geometry_kind,
+            layer,
+            extent: Extent {
+                xmin: -1.0,
+                ymin: -1.0,
+                xmax: 1.0,
+                ymax: 1.0,
+            },
+            base: test_base(),
+        }
+        .render()
+        .expect("maplayer.html must render")
+    }
+
+    #[test]
+    fn layer_preview_draws_cluster_counts_for_clustered_points() {
+        let html = render_layer_preview("circle", true);
+        assert!(html.contains(r#"["has", "point_count"]"#), "{html}");
+        assert!(html.contains(r#"["!", ["has", "point_count"]]"#), "{html}");
+        assert!(html.contains(r#"'text-field': ["get", "point_count"]"#), "{html}");
+        assert!(html.contains("\"glyphs\""), "text needs a glyphs URL: {html}");
+    }
+
+    #[test]
+    fn layer_preview_unchanged_without_clustering() {
+        for (kind, clustering) in [("circle", false), ("fill", true)] {
+            let html = render_layer_preview(kind, clustering);
+            assert!(!html.contains("point_count"), "{kind}/{clustering}: {html}");
+            assert!(!html.contains("\"glyphs\""), "{kind}/{clustering}: {html}");
+        }
+    }
 }

@@ -29,6 +29,9 @@
     container: 'map',
     style: {
       "version": 8,
+      {% if layer.point_clustering && geometry == "circle" %}
+      "glyphs": "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+      {% endif %}
       "sources": {
         "osm": {
           "type": "raster",
@@ -74,18 +77,70 @@
   window.fitToLayerExtent = fitToLayerExtent;
 
   map.on('load', function () {
+    map.addSource('preview', {
+      type: 'vector',
+      tiles: [`${protocol}//${host}:${port}/services/tiles/{{ layer.category.name }}:{{ layer.name }}/{z}/{x}/{y}.pbf`],
+      minzoom: 0,
+      maxzoom: 22
+    });
+
     map.addLayer({
       id: '{{ layer.name }}',
       type: '{{ geometry }}',
-      source: {
-        type: 'vector',
-        tiles: [`${protocol}//${host}:${port}/services/tiles/{{ layer.category.name }}:{{ layer.name }}/{z}/{x}/{y}.pbf`],
-        minzoom: 0,
-        maxzoom: 22
-      },
+      source: 'preview',
       'source-layer': '{{ layer.name }}',
+      {% if layer.point_clustering && geometry == "circle" %}
+      filter: ["!", ["has", "point_count"]],
+      {% endif %}
       paint: paint
     });
+
+    {% if layer.point_clustering && geometry == "circle" %}
+    // Server-side clusters carry only `point_count`; single points keep
+    // their attributes and use the layer above.
+    map.addLayer({
+      id: '{{ layer.name }}_clusters',
+      type: 'circle',
+      source: 'preview',
+      'source-layer': '{{ layer.name }}',
+      filter: ["has", "point_count"],
+      paint: {
+        'circle-color': '#8108ff',
+        'circle-opacity': 0.8,
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2,
+        'circle-radius': ["step", ["get", "point_count"], 14, 10, 18, 100, 24, 1000, 30]
+      }
+    });
+
+    map.addLayer({
+      id: '{{ layer.name }}_cluster_count',
+      type: 'symbol',
+      source: 'preview',
+      'source-layer': '{{ layer.name }}',
+      filter: ["has", "point_count"],
+      layout: {
+        'text-field': ["get", "point_count"],
+        'text-font': ['Open Sans Semibold'],
+        'text-size': 12,
+        'text-allow-overlap': true
+      },
+      paint: {
+        'text-color': '#ffffff'
+      }
+    });
+
+    // Clicking a cluster zooms in so it breaks into smaller groups or points.
+    map.on('click', '{{ layer.name }}_clusters', (e) => {
+      map.easeTo({ center: e.lngLat, zoom: map.getZoom() + 2 });
+    });
+    map.on('mouseenter', '{{ layer.name }}_clusters', () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', '{{ layer.name }}_clusters', () => {
+      map.getCanvas().style.cursor = '';
+    });
+    {% endif %}
 
     map.addControl(
       new maplibregl.NavigationControl({
