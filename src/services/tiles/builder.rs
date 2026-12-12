@@ -3,7 +3,8 @@ use sqlx::PgPool;
 use std::time::Instant;
 // use tracing::{error, warn};
 
-use crate::services::utils::{convert_fields, validate_filter};
+use crate::services::tiles::cluster_grid::{ClusterGrid, WORLD, clustering_active};
+use crate::services::utils::{convert_fields, field_list, quote_field, validate_filter};
 use crate::{
     config::consts::*,
     error::AppResult,
@@ -95,7 +96,7 @@ fn mvt_geom_expr(geom: &str, z: u32, zoom_simplify: u32, simplify_tolerance: f64
     }
 }
 
-/// Fills the SQL template's placeholders. Factored out of `run_layer_query`
+/// Fills the SQL template's placeholders. Kept separate from `run_layer_query`
 /// so the real call shape (argument order, real `mvt_geom_expr()` output)
 /// is directly unit-testable without a database connection.
 #[allow(clippy::too_many_arguments)]
@@ -119,17 +120,143 @@ fn render_sql(
         .replace("{limit_placeholder}", limit_clause)
 }
 
+/// Clustered tile SQL (see `docs/superpowers/specs/2026-12-12-point-clustering-design.md`).
+///
+/// One scan of the buffer-expanded, cell-aligned envelope keys every point
+/// into a tile-aligned grid cell; cells with fewer than `min_points` emit
+/// their points unchanged, the rest emit one centroid with `point_count`.
+/// `fields` are unquoted names (`field_list` output); a field literally named
+/// `point_count` is dropped so the cluster count owns that attribute.
+/// Uses only binds `$1`–`$8`; filter binds (`$9`+) arrive via
+/// `query_placeholder`. Grid numbers are formatted with `{}` (shortest
+/// round-trip repr) so tile edges stay exact.
+fn render_clustered_sql(
+    fields: &[String],
+    schema: &str,
+    table: &str,
+    geom: &str,
+    query_placeholder: Option<&str>,
+    grid: &ClusterGrid,
+    min_points: u32,
+) -> String {
+    let quoted: Vec<String> = fields
+        .iter()
+        .filter(|f| !f.is_empty() && f.as_str() != "point_count")
+        .map(|f| quote_field(f))
+        .collect();
+    let keyed_fields: String = quoted.iter().map(|f| format!("{f}, ")).collect();
+    let single_fields: String = quoted.iter().map(|f| format!("k.{f}, ")).collect();
+    let cluster_nulls = "NULL, ".repeat(quoted.len());
+    let [xmin, ymin, xmax, ymax] = grid.envelope;
+    let cell = grid.cell;
+    let (cx0, cx1) = grid.cx_range;
+    let (cy0, cy1) = grid.cy_range;
+    let placeholder = query_placeholder.unwrap_or("");
+    format!(
+        r#"
+            WITH keyed AS MATERIALIZED (
+                SELECT {keyed_fields}ST_Transform({geom}, 3857) AS __mvt_g,
+                    ST_PointOnSurface(ST_Transform({geom}, 3857)) AS __mvt_p
+                FROM "{schema}"."{table}"
+                WHERE {geom} && ST_Transform(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), $7)
+                    AND {geom} IS NOT NULL
+                    {placeholder}
+            ), keyed2 AS (
+                SELECT *,
+                    floor((ST_X(__mvt_p) + {WORLD}) / {cell})::bigint AS __mvt_cx,
+                    floor((ST_Y(__mvt_p) + {WORLD}) / {cell})::bigint AS __mvt_cy
+                FROM keyed
+            ), cells AS (
+                SELECT __mvt_cx, __mvt_cy, count(*) AS __mvt_n,
+                    avg(ST_X(__mvt_p)) AS __mvt_mx, avg(ST_Y(__mvt_p)) AS __mvt_my
+                FROM keyed2
+                WHERE __mvt_cx BETWEEN {cx0} AND {cx1}
+                    AND __mvt_cy BETWEEN {cy0} AND {cy1}
+                GROUP BY __mvt_cx, __mvt_cy
+            )
+            SELECT ST_AsMVT(tile, $8, $4, 'geom') FROM (
+                SELECT {single_fields}NULL::bigint AS point_count,
+                    ST_AsMVTGeom(k.__mvt_g, ST_TileEnvelope($1, $2, $3), $4, $5, $6) AS geom
+                FROM keyed2 k JOIN cells c USING (__mvt_cx, __mvt_cy)
+                WHERE c.__mvt_n < {min_points}
+                UNION ALL
+                SELECT {cluster_nulls}__mvt_n,
+                    ST_AsMVTGeom(
+                        ST_SetSRID(ST_MakePoint(__mvt_mx, __mvt_my), 3857),
+                        ST_TileEnvelope($1, $2, $3), $4, $5, $6
+                    )
+                FROM cells
+                WHERE __mvt_n >= {min_points}
+            ) AS tile;
+        "#
+    )
+}
+
+/// `(buffer, extent)` for zoom `z`: the `*_do_not_simplify` values apply
+/// from `zoom_full_detail` on.
+fn tile_buffer_extent(layer: &Layer, z: u32) -> (u32, u32) {
+    if z >= layer.zoom_full_detail.unwrap_or(DEFAULT_ZOOM_FULL_DETAIL) {
+        (
+            layer.buffer_do_not_simplify.unwrap_or(DEFAULT_BUFFER),
+            layer.extent_do_not_simplify.unwrap_or(DEFAULT_EXTENT),
+        )
+    } else {
+        (
+            layer.buffer.unwrap_or(DEFAULT_BUFFER),
+            layer.extent.unwrap_or(DEFAULT_EXTENT),
+        )
+    }
+}
+
+/// SQL for the layer's main MVT sub-layer at z/x/y: the clustered query when
+/// clustering is active (no `limit_clause`), otherwise the legacy
+/// CTE/subquery template, unchanged.
+fn select_sql(
+    layer: &Layer,
+    z: u32,
+    x: u32,
+    y: u32,
+    query_placeholder: Option<&str>,
+    limit_clause: &str,
+) -> String {
+    let geom = layer.geom.as_deref().unwrap_or("geom");
+    if clustering_active(layer, z) {
+        let (buffer, extent) = tile_buffer_extent(layer, z);
+        let grid = ClusterGrid::new(z, x, y, layer.get_point_cluster_radius(), buffer, extent);
+        return render_clustered_sql(
+            &field_list(&layer.fields),
+            &layer.schema,
+            &layer.table_name,
+            geom,
+            query_placeholder,
+            &grid,
+            layer.get_point_cluster_min_points(),
+        );
+    }
+    let main_mvt_geom = mvt_geom_expr(
+        geom,
+        z,
+        layer.zoom_simplify.unwrap_or(DEFAULT_ZOOM_SIMPLIFY),
+        layer
+            .simplify_tolerance
+            .unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE),
+    );
+    render_sql(
+        build_sql_template(layer.sql_mode.as_deref().unwrap_or("CTE")),
+        &convert_fields(&layer.fields),
+        &layer.schema,
+        &layer.table_name,
+        geom,
+        &main_mvt_geom,
+        query_placeholder,
+        limit_clause,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_layer_query(
     pg_pool: &PgPool,
-    sql_template: &str,
-    fields: &str,
-    schema: &str,
-    table: &str,
-    geom_expr: &str,
-    mvt_geom_expr: &str,
-    query_placeholder: Option<&str>,
-    limit_clause: &str,
+    sql_query: String,
     x: u32,
     y: u32,
     z: u32,
@@ -141,17 +268,6 @@ async fn run_layer_query(
     where_clause: &str,
     bindings: &[String],
 ) -> AppResult<Vec<u8>> {
-    let sql_query = render_sql(
-        sql_template,
-        fields,
-        schema,
-        table,
-        geom_expr,
-        mvt_geom_expr,
-        query_placeholder,
-        limit_clause,
-    );
-
     let mut query_builder = sqlx::query_as::<_, (Option<Vec<u8>>,)>(sqlx::AssertSqlSafe(sql_query))
         .bind(z as i32)
         .bind(x as i32)
@@ -187,12 +303,9 @@ pub async fn query_database(
     where_clause: String,
     bindings: Vec<String>,
 ) -> AppResult<Bytes> {
-    let name = layer_conf.name;
-    let schema = layer_conf.schema;
-    let table = layer_conf.table_name;
-    let fields = convert_fields(layer_conf.fields);
-    let geom = layer_conf.geom.unwrap_or_else(|| "geom".to_string());
-    let sql_mode = layer_conf.sql_mode.unwrap_or_else(|| "CTE".to_string());
+    let name = &layer_conf.name;
+    let geom = layer_conf.geom.as_deref().unwrap_or("geom");
+    let sql_mode = layer_conf.sql_mode.as_deref().unwrap_or("CTE");
     let srid = layer_conf.srid.unwrap_or(DEFAULT_SRID);
 
     let query_placeholder = if !where_clause.is_empty() {
@@ -202,50 +315,34 @@ pub async fn query_database(
         None
     };
 
-    let (buffer, extent) = if z
-        >= layer_conf
-            .zoom_full_detail
-            .unwrap_or(DEFAULT_ZOOM_FULL_DETAIL)
-    {
-        (
-            layer_conf.buffer_do_not_simplify.unwrap_or(DEFAULT_BUFFER),
-            layer_conf.extent_do_not_simplify.unwrap_or(DEFAULT_EXTENT),
-        )
-    } else {
-        (
-            layer_conf.buffer.unwrap_or(DEFAULT_BUFFER),
-            layer_conf.extent.unwrap_or(DEFAULT_EXTENT),
-        )
-    };
+    let (buffer, extent) = tile_buffer_extent(&layer_conf, z);
 
     let clip_geom = layer_conf.clip_geom.unwrap_or(true);
 
-    let limit_clause = layer_conf
-        .max_records
-        .filter(|&max| max > 0)
-        .map_or_else(String::new, |max| format!("ORDER BY RANDOM() LIMIT {max}"));
+    let clustered = clustering_active(&layer_conf, z);
 
-    let sql_template = build_sql_template(&sql_mode);
-
-    let main_mvt_geom = mvt_geom_expr(
-        &geom,
-        z,
-        layer_conf.zoom_simplify.unwrap_or(DEFAULT_ZOOM_SIMPLIFY),
+    // `max_records` is not applied while clustering is active.
+    let limit_clause = if clustered {
+        String::new()
+    } else {
         layer_conf
-            .simplify_tolerance
-            .unwrap_or(DEFAULT_SIMPLIFY_TOLERANCE),
+            .max_records
+            .filter(|&max| max > 0)
+            .map_or_else(String::new, |max| format!("ORDER BY RANDOM() LIMIT {max}"))
+    };
+
+    let main_sql = select_sql(
+        &layer_conf,
+        z,
+        x,
+        y,
+        query_placeholder.as_deref(),
+        &limit_clause,
     );
 
     let main_query = run_layer_query(
         &pg_pool,
-        sql_template,
-        &fields,
-        &schema,
-        &table,
-        &geom,
-        &main_mvt_geom,
-        query_placeholder.as_deref(),
-        &limit_clause,
+        main_sql,
         x,
         y,
         z,
@@ -253,30 +350,34 @@ pub async fn query_database(
         buffer,
         clip_geom,
         srid,
-        &name,
+        name,
         &where_clause,
         &bindings,
     );
 
-    let label_expr = layer_conf
-        .label_layer
-        .then(|| label_geometry_expr(&layer_conf.geometry, &geom))
+    // Labels only exist for polygons/lines, so they never coexist with
+    // clustering; the explicit guard keeps the clustered path label-free.
+    let label_expr = (layer_conf.label_layer && !clustered)
+        .then(|| label_geometry_expr(&layer_conf.geometry, geom))
         .flatten();
 
     let tile = match &label_expr {
         Some(expr) => {
             let label_name = format!("{name}_labels");
             let label_mvt_geom = format!("ST_Transform({expr}, 3857)");
-            let label_query = run_layer_query(
-                &pg_pool,
-                sql_template,
-                &fields,
-                &schema,
-                &table,
+            let label_sql = render_sql(
+                build_sql_template(sql_mode),
+                &convert_fields(&layer_conf.fields),
+                &layer_conf.schema,
+                &layer_conf.table_name,
                 expr,
                 &label_mvt_geom,
                 query_placeholder.as_deref(),
                 &limit_clause,
+            );
+            let label_query = run_layer_query(
+                &pg_pool,
+                label_sql,
                 x,
                 y,
                 z,
@@ -411,7 +512,10 @@ mod tests {
 
     #[test]
     fn mvt_geom_expr_disabled_matches_pre_existing_sql() {
-        assert_eq!(mvt_geom_expr("geom", 5, 0, 10.0), "ST_Transform(geom, 3857)");
+        assert_eq!(
+            mvt_geom_expr("geom", 5, 0, 10.0),
+            "ST_Transform(geom, 3857)"
+        );
     }
 
     #[test]
@@ -499,5 +603,154 @@ mod tests {
         assert!(sql.contains("AND geom IS NOT NULL"));
         assert!(!sql.contains("WHERE ST_SimplifyPreserveTopology"));
         assert!(sql.contains("ST_AsMVTGeom(\n                        ST_SimplifyPreserveTopology"));
+    }
+
+    use crate::models::catalog::tests::test_layer;
+    use crate::services::tiles::cluster_grid::ClusterGrid;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn clustered(fields: &[&str], placeholder: Option<&str>, min: u32) -> (String, ClusterGrid) {
+        let grid = ClusterGrid::new(3, 2, 2, 50, 256, 4096);
+        let sql = render_clustered_sql(&names(fields), "s", "t", "geom", placeholder, &grid, min);
+        (sql, grid)
+    }
+
+    /// The UNION ALL branch that emits cluster centroids.
+    fn cluster_branch(sql: &str) -> &str {
+        sql.split("UNION ALL").nth(1).expect("UNION ALL present")
+    }
+
+    #[test]
+    fn clustered_sql_uses_expanded_envelope_and_min_points() {
+        let (sql, grid) = clustered(&["name", "pop"], None, 5);
+        let [xmin, ymin, xmax, ymax] = grid.envelope;
+        assert!(
+            sql.contains(&format!(
+                "ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857)"
+            )),
+            "{sql}"
+        );
+        assert!(sql.contains("__mvt_n < 5"), "{sql}");
+        assert!(sql.contains("__mvt_n >= 5"), "{sql}");
+        assert!(sql.contains("UNION ALL"), "{sql}");
+        assert!(sql.contains("NULL::bigint AS point_count"), "{sql}");
+        let (cx0, cx1) = grid.cx_range;
+        let (cy0, cy1) = grid.cy_range;
+        assert!(
+            sql.contains(&format!("__mvt_cx BETWEEN {cx0} AND {cx1}")),
+            "{sql}"
+        );
+        assert!(
+            sql.contains(&format!("__mvt_cy BETWEEN {cy0} AND {cy1}")),
+            "{sql}"
+        );
+        assert!(sql.contains(&format!("{}", grid.cell)), "{sql}");
+        assert!(sql.contains("20037508.342789244"), "{sql}");
+    }
+
+    #[test]
+    fn clustered_sql_null_count_matches_fields() {
+        let (sql, _) = clustered(&["a", "b", "c"], None, 2);
+        let branch = cluster_branch(&sql);
+        assert!(
+            branch.contains("SELECT NULL, NULL, NULL, __mvt_n"),
+            "{branch}"
+        );
+        assert!(!branch.contains("NULL, NULL, NULL, NULL"), "{branch}");
+    }
+
+    #[test]
+    fn clustered_sql_drops_point_count_field() {
+        let (sql, _) = clustered(&["name", "point_count"], None, 2);
+        assert!(!sql.contains("\"point_count\""), "{sql}");
+        assert!(
+            cluster_branch(&sql).contains("SELECT NULL, __mvt_n"),
+            "{sql}"
+        );
+        assert!(!cluster_branch(&sql).contains("NULL, NULL"), "{sql}");
+    }
+
+    #[test]
+    fn clustered_sql_with_no_fields_is_well_formed() {
+        let (sql, _) = clustered(&[], None, 2);
+        let compact: String = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!compact.contains("SELECT ,"), "{compact}");
+        assert!(!compact.contains(", ,"), "{compact}");
+        assert!(!compact.contains(",,"), "{compact}");
+        assert!(
+            compact.contains("SELECT NULL::bigint AS point_count"),
+            "{compact}"
+        );
+        assert!(
+            cluster_branch(&compact).contains("SELECT __mvt_n"),
+            "{compact}"
+        );
+    }
+
+    #[test]
+    fn clustered_sql_has_no_limit_and_no_dollar_nine() {
+        let (sql, _) = clustered(&["name"], None, 2);
+        assert!(!sql.contains("LIMIT"), "{sql}");
+        assert!(!sql.contains("$9"), "{sql}");
+        for bind in ["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8"] {
+            assert!(sql.contains(bind), "{bind} missing: {sql}");
+        }
+    }
+
+    #[test]
+    fn query_placeholder_is_inside_keyed_scan() {
+        let placeholder = " AND \"x\" = $9";
+        let (sql, _) = clustered(&["name"], Some(placeholder), 2);
+        let at = sql.find(placeholder).expect("placeholder present");
+        let keyed2 = sql.find("), keyed2").expect("keyed2 present");
+        assert!(at < keyed2, "{sql}");
+        assert_eq!(sql.matches(placeholder).count(), 1, "{sql}");
+    }
+
+    #[test]
+    fn non_points_layer_with_flag_renders_legacy_sql() {
+        let mut off = test_layer();
+        off.fields = names(&["name", "pop"]);
+        let mut on = off.clone();
+        on.point_clustering = true;
+        let a = select_sql(&off, 8, 10, 20, Some(" AND x = $9"), "LIMIT 5");
+        let b = select_sql(&on, 8, 10, 20, Some(" AND x = $9"), "LIMIT 5");
+        assert_eq!(a, b);
+        assert!(!a.contains("__mvt_"));
+    }
+
+    #[test]
+    fn legacy_select_sql_matches_pre_existing_render() {
+        let mut layer = test_layer();
+        layer.geometry = "points".to_string();
+        layer.fields = names(&["name", "pop"]);
+        let expected = render_sql(
+            build_sql_template("CTE"),
+            "\"name\", \"pop\"",
+            "public",
+            "parcels",
+            "geom",
+            "ST_Transform(geom, 3857)",
+            None,
+            "",
+        );
+        assert_eq!(select_sql(&layer, 8, 10, 20, None, ""), expected);
+    }
+
+    #[test]
+    fn clustered_select_sql_ignores_limit_and_respects_max_zoom() {
+        let mut layer = test_layer();
+        layer.geometry = "points".to_string();
+        layer.point_clustering = true;
+        layer.point_cluster_max_zoom = Some(9);
+        let sql = select_sql(&layer, 8, 10, 20, None, "ORDER BY RANDOM() LIMIT 5");
+        assert!(sql.contains("UNION ALL"), "{sql}");
+        assert!(!sql.contains("LIMIT"), "{sql}");
+        let sql = select_sql(&layer, 9, 10, 20, None, "ORDER BY RANDOM() LIMIT 5");
+        assert!(!sql.contains("UNION ALL"), "{sql}");
+        assert!(sql.contains("LIMIT 5"), "{sql}");
     }
 }

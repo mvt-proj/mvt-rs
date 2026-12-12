@@ -70,19 +70,28 @@ const DANGEROUS_KEYWORDS: &[&str] = &[
     "xp_cmdshell",
 ];
 
-pub fn convert_fields(fields: Vec<String>) -> String {
-    let vec_fields: Vec<String> = if fields.len() == 1 {
-        fields[0]
-            .split(',')
-            .map(|s| format!("\"{}\"", s.trim()))
-            .collect()
+/// Unquoted column names of a layer's configured field list. A single
+/// element may hold a comma-separated list (split and trimmed); several
+/// elements are taken verbatim.
+pub fn field_list(fields: &[String]) -> Vec<String> {
+    if fields.len() == 1 {
+        fields[0].split(',').map(|s| s.trim().to_string()).collect()
     } else {
-        fields
-            .iter()
-            .map(|field| format!("\"{field}\""))
-            .collect::<Vec<_>>()
-    };
-    vec_fields.join(", ")
+        fields.to_vec()
+    }
+}
+
+/// Double-quotes a column name for use in tile SQL.
+pub fn quote_field(name: &str) -> String {
+    format!("\"{name}\"")
+}
+
+pub fn convert_fields(fields: &[String]) -> String {
+    field_list(fields)
+        .iter()
+        .map(|field| quote_field(field))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 // fn is_inside_quotes(filter: &str, pos: usize) -> bool {
