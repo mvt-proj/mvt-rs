@@ -464,10 +464,10 @@ impl Catalog {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn test_layer() -> Layer {
+    pub(crate) fn test_layer() -> Layer {
         Layer {
             id: "layer-1".to_string(),
             category: Category {
