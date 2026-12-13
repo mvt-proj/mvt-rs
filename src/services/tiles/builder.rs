@@ -129,7 +129,9 @@ fn render_sql(
 /// `point_count` is dropped so the cluster count owns that attribute.
 /// Uses only binds `$1`–`$8`; filter binds (`$9`+) arrive via
 /// `query_placeholder`. Grid numbers are formatted with `{}` (shortest
-/// round-trip repr) so tile edges stay exact.
+/// round-trip repr) so tile edges stay exact. `OFFSET 0` fences the
+/// `__mvt_src` subquery: otherwise the planner pulls it up and inlines
+/// `ST_Transform` at each use of `__mvt_g`, transforming every row twice.
 fn render_clustered_sql(
     fields: &[String],
     schema: &str,
@@ -162,6 +164,7 @@ fn render_clustered_sql(
                     WHERE {geom} && ST_Transform(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), $7)
                         AND {geom} IS NOT NULL
                         {placeholder}
+                    OFFSET 0
                 ) AS __mvt_src
             ), keyed2 AS (
                 SELECT *,
@@ -710,6 +713,16 @@ mod tests {
             sql.contains("ST_PointOnSurface(__mvt_g) AS __mvt_p"),
             "{sql}"
         );
+    }
+
+    #[test]
+    fn clustered_sql_fences_transform_subquery_with_offset_zero() {
+        // Without the fence the planner pulls __mvt_src up into `keyed` and
+        // inlines ST_Transform at both uses of __mvt_g (once per use).
+        let (sql, _) = clustered(&["name"], Some(" AND \"x\" = $9"), 2);
+        let compact: String = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact.contains("OFFSET 0 ) AS __mvt_src"), "{compact}");
+        assert_eq!(compact.matches("OFFSET 0").count(), 1, "{compact}");
     }
 
     #[test]
