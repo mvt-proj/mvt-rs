@@ -178,6 +178,9 @@ struct UpdateLayerRequest {
     groups: Option<Vec<String>>,
 }
 
+/// Full-replace update (PUT semantics): every field of the stored layer is
+/// overwritten by the request. Omitted optional fields become `None`/default,
+/// they are not preserved, so clients must send the whole layer.
 #[handler]
 pub async fn update_layer(res: &mut Response, layer_form: UpdateLayerRequest) -> AppResult<()> {
     let category = Category::from_id(&layer_form.category).await?;

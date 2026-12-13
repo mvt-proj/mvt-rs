@@ -276,6 +276,7 @@ A few details worth knowing:
 - A source column literally named `point_count` is dropped from clustered tiles, so it can't be confused with the cluster count.
 - A MultiPoint feature counts as a single feature (its representative point).
 - Clustering requires PostgreSQL 12 or later, since the clustered query uses `MATERIALIZED` CTEs.
+- When updating a layer through the admin API (`PUT /api/catalog/layer/{id}`), send the full layer: the update replaces every field, so omitting the clustering fields turns clustering off and resets the other three to their defaults. This is how every optional layer field behaves, not something specific to clustering.
 
 To style the result, use three MapLibre layers on the same `source-layer`: one for the cluster circles, one for the count labels, and one for the points that were not clustered. Replace `my-source` and `my_points` with your source name and layer name:
 

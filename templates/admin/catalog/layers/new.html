@@ -44,8 +44,8 @@
 
       <!-- label_layer -->
       <div class="mb-4">
-        <label class="label" for="label_layer">{{ base.translate["label-layer"] }}</label>
-        <div class="mt-1">
+        <label class="label" id="label_layer_label">{{ base.translate["label-layer"] }}</label>
+        <div class="mt-1" role="radiogroup" aria-labelledby="label_layer_label">
           <label class="radio">
             <input type="radio" name="label_layer" id="label_layer_true" value="true" />
             {{ base.translate["yes"] }}
@@ -61,8 +61,8 @@
       <!-- point clustering (points only) -->
       <div id="point_cluster_group">
         <div class="mb-4">
-          <label class="label" for="point_clustering">{{ base.translate["point-clustering"] }}</label>
-          <div class="mt-1">
+          <label class="label" id="point_clustering_label">{{ base.translate["point-clustering"] }}</label>
+          <div class="mt-1" role="radiogroup" aria-labelledby="point_clustering_label">
             <label class="radio">
               <input type="radio" name="point_clustering" id="point_clustering_true" value="true"  />
               {{ base.translate["yes"] }}
@@ -559,7 +559,17 @@
     if (isPoints) {
       document.getElementById('label_layer_false').checked = true;
     }
-    document.getElementById('point_cluster_group').hidden = !isPoints;
+    // Clustering applies to points only. Disable the hidden inputs so they
+    // are neither submitted nor validated (stale min/max values would
+    // otherwise block submit silently), and reset the radio to "no".
+    var clusterGroup = document.getElementById('point_cluster_group');
+    clusterGroup.hidden = !isPoints;
+    clusterGroup.querySelectorAll('input').forEach(function (input) {
+      input.disabled = !isPoints;
+    });
+    if (!isPoints) {
+      document.getElementById('point_clustering_false').checked = true;
+    }
   }
   toggleLabelLayer();
 
