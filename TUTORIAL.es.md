@@ -266,6 +266,8 @@ Una capa de `points` con muchos miles de features se convierte en una mancha ile
 - **Minimum points per cluster** (`point_cluster_min_points`): cuántos puntos necesita una celda para convertirse en un grupo. El valor por defecto es `2`; cualquier valor menor que `2` se trata como `2`.
 - **Stop clustering at zoom** (`point_cluster_max_zoom`, opcional): desde este nivel de zoom en adelante los puntos nunca se agrupan. Dejalo vacío para agrupar en todos los zooms donde la densidad lo justifique.
 
+![Points Cluster](docs/points_cluster.png)
+
 Cómo funciona: cada tile se divide en una grilla alineada con los bordes del tile, con `round(512 / radio)` celdas por lado (un radio de `50` da una grilla de 10x10). Una celda con al menos **Minimum points per cluster** puntos se reemplaza por un único punto ubicado en el centroide de sus miembros, que lleva un solo atributo, `point_count`. Los puntos en celdas por debajo del mínimo se emiten sin cambios, con todos sus atributos configurados. Tené en cuenta que el nivel de zoom no decide nada por sí solo: lo que decide es la *densidad por celda*. Una zona poco densa sigue mostrando puntos individuales incluso en zoom bajo, y una densa se agrupa hasta llegar a **Stop clustering at zoom**.
 
 Algunos detalles que conviene conocer:

@@ -266,6 +266,8 @@ A `points` layer with many thousands of features turns into an unreadable blob o
 - **Minimum points per cluster** (`point_cluster_min_points`): how many points a cell needs before it becomes a cluster. The default is `2`; any value below `2` is treated as `2`.
 - **Stop clustering at zoom** (`point_cluster_max_zoom`, optional): from this zoom level on, points are never clustered. Leave it empty to cluster at every zoom where the density calls for it.
 
+![Points Cluster](docs/points_cluster.png)
+
 How it works: each tile is divided into a grid aligned to the tile borders, with `round(512 / radius)` cells per side (a radius of `50` gives a 10x10 grid). A cell holding at least **Minimum points per cluster** points is replaced by one point at the centroid of its members, carrying a single attribute, `point_count`. Points in cells below the minimum are emitted unchanged, with all their configured attributes. Note that the zoom level does not decide anything by itself: it is the *density per cell* that does. A sparse area stays as individual points even at low zoom, and a dense one is clustered until you reach **Stop clustering at zoom**.
 
 A few details worth knowing:
