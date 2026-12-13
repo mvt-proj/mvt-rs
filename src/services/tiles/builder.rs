@@ -132,6 +132,10 @@ fn render_sql(
 /// round-trip repr) so tile edges stay exact. `OFFSET 0` fences the
 /// `__mvt_src` subquery: otherwise the planner pulls it up and inlines
 /// `ST_Transform` at each use of `__mvt_g`, transforming every row twice.
+/// The read envelope is segmentized every `cell` meters before it is
+/// transformed to the layer SRID: in projected SRIDs (UTM etc.) its straight
+/// 3857 edges become curves, and a 4-corner polygon would under-cover them
+/// and undercount the edge cells. The `BETWEEN` cell ranges stay the exact cut.
 fn render_clustered_sql(
     fields: &[String],
     schema: &str,
@@ -161,7 +165,7 @@ fn render_clustered_sql(
                 FROM (
                     SELECT {keyed_fields}ST_Transform({geom}, 3857) AS __mvt_g
                     FROM "{schema}"."{table}"
-                    WHERE {geom} && ST_Transform(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), $7)
+                    WHERE {geom} && ST_Transform(ST_Segmentize(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), {cell}), $7)
                         AND {geom} IS NOT NULL
                         {placeholder}
                     OFFSET 0
@@ -723,6 +727,22 @@ mod tests {
         let compact: String = sql.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(compact.contains("OFFSET 0 ) AS __mvt_src"), "{compact}");
         assert_eq!(compact.matches("OFFSET 0").count(), 1, "{compact}");
+    }
+
+    #[test]
+    fn clustered_sql_segmentizes_read_envelope_by_cell() {
+        // Densified edges keep the envelope's bbox covering the whole read
+        // area once transformed to a projected SRID (UTM etc.), where the
+        // straight 3857 edges become curves.
+        let (sql, grid) = clustered(&["name"], None, 2);
+        let [xmin, ymin, xmax, ymax] = grid.envelope;
+        assert!(
+            sql.contains(&format!(
+                "ST_Transform(ST_Segmentize(ST_MakeEnvelope({xmin}, {ymin}, {xmax}, {ymax}, 3857), {}), $7)",
+                grid.cell
+            )),
+            "{sql}"
+        );
     }
 
     #[test]
