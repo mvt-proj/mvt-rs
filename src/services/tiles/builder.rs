@@ -19,6 +19,21 @@ pub enum Via {
     Cache,
 }
 
+/// Tile address. Named fields keep callers from swapping the three `u32`s.
+#[derive(Debug, Clone, Copy)]
+pub struct TileCoord {
+    pub z: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// Who is asking for the tile, as exposed to Lua plugin filters.
+#[derive(Debug, Clone)]
+pub struct TileRequester {
+    pub user: Option<String>,
+    pub groups: Option<Vec<String>>,
+}
+
 pub fn build_sql_template(sql_mode: &str) -> &'static str {
     match sql_mode {
         "CTE" => {
@@ -411,14 +426,13 @@ pub async fn query_database(
 pub async fn get_tile(
     pg_pool: PgPool,
     layer_conf: Layer,
-    x: u32,
-    y: u32,
-    z: u32,
+    coord: TileCoord,
     where_clause: String,
     bindings: Vec<String>,
-    user: Option<String>,
-    groups: Option<Vec<String>>,
+    requester: TileRequester,
 ) -> AppResult<(Bytes, Via)> {
+    let TileCoord { z, x, y } = coord;
+    let TileRequester { user, groups } = requester;
     let start = Instant::now();
     let name_owned = format!("{}_{}", layer_conf.category.name, layer_conf.name);
     let name = &name_owned;

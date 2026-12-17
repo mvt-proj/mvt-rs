@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use tracing::warn;
 
-use super::builder::{Via, get_tile};
+use super::builder::{TileCoord, TileRequester, Via, get_tile};
 use crate::services::utils::{get_request_user, validate_user_groups};
 use crate::{
     error::{AppError, AppResult},
@@ -108,7 +108,8 @@ pub async fn get_single_layer_tile(
             AppError::DatabaseError("Pool not found".to_string())
         })?;
 
-    let (req_user, req_groups) = get_request_user(req, depot).await;
+    let (user, groups) = get_request_user(req, depot).await;
+    let requester = TileRequester { user, groups };
 
     if !validate_user_groups(req, &layer, depot).await? {
         warn!(category = %category, name = %name, "User not authorized for layer");
@@ -156,13 +157,10 @@ pub async fn get_single_layer_tile(
         let (tile, via) = match get_tile(
             pg_pool,
             layer.clone(),
-            x,
-            y,
-            z,
+            TileCoord { z, x, y },
             where_clause,
             bindings,
-            req_user.clone(),
-            req_groups.clone(),
+            requester,
         )
         .await
         {
@@ -202,13 +200,10 @@ pub async fn get_single_layer_tile(
         let (tile, _) = match get_tile(
             pg_pool,
             layer.clone(),
-            x,
-            y,
-            z,
+            TileCoord { z, x, y },
             where_clause,
             bindings,
-            req_user,
-            req_groups,
+            requester,
         )
         .await
         {
@@ -266,7 +261,8 @@ pub async fn get_composite_layers_tile(
         .filter(|s| !s.is_empty())
         .collect();
 
-    let (req_user, req_groups) = get_request_user(req, depot).await;
+    let (user, groups) = get_request_user(req, depot).await;
+    let requester = TileRequester { user, groups };
 
     let candidates: Vec<_> = {
         let catalog = get_catalog().await.read().await;
@@ -334,13 +330,10 @@ pub async fn get_composite_layers_tile(
         futures.push(get_tile(
             pg_pool,
             layer,
-            x,
-            y,
-            z,
+            TileCoord { z, x, y },
             String::new(),
             Vec::new(),
-            req_user.clone(),
-            req_groups.clone(),
+            requester.clone(),
         ));
     }
 
@@ -393,7 +386,8 @@ pub async fn get_category_layers_tile(
     let y = req.param::<u32>("y").unwrap_or(0);
     let z = req.param::<u32>("z").unwrap_or(0);
 
-    let (req_user, req_groups) = get_request_user(req, depot).await;
+    let (user, groups) = get_request_user(req, depot).await;
+    let requester = TileRequester { user, groups };
 
     let candidates: Vec<_> = {
         let catalog = get_catalog().await.read().await;
@@ -456,13 +450,10 @@ pub async fn get_category_layers_tile(
         futures.push(get_tile(
             pg_pool,
             layer,
-            x,
-            y,
-            z,
+            TileCoord { z, x, y },
             String::new(),
             Vec::new(),
-            req_user.clone(),
-            req_groups.clone(),
+            requester.clone(),
         ));
     }
 
