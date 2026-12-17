@@ -283,8 +283,14 @@ mod tests {
         let html = render_layer_preview("circle", true);
         assert!(html.contains(r#"["has", "point_count"]"#), "{html}");
         assert!(html.contains(r#"["!", ["has", "point_count"]]"#), "{html}");
-        assert!(html.contains(r#"'text-field': ["get", "point_count"]"#), "{html}");
-        assert!(html.contains("\"glyphs\""), "text needs a glyphs URL: {html}");
+        assert!(
+            html.contains(r#"'text-field': ["get", "point_count"]"#),
+            "{html}"
+        );
+        assert!(
+            html.contains("\"glyphs\""),
+            "text needs a glyphs URL: {html}"
+        );
     }
 
     #[test]

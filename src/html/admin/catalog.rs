@@ -12,6 +12,7 @@ use crate::{
         catalog::{Layer, StateLayer},
         category::Category,
     },
+    services::utils::suggest_copy_name,
 };
 
 #[derive(Template)]
@@ -34,6 +35,8 @@ struct NewLayerTemplate {
 #[template(path = "admin/catalog/layers/edit.html")]
 struct EditLayerTemplate {
     layer: Layer,
+    /// Renders the form as "new layer prefilled from `layer`" instead of an edit.
+    is_clone: bool,
     categories: Vec<Category>,
     groups: Vec<Group>,
     databases: Vec<(String, String)>,
@@ -137,6 +140,26 @@ pub async fn edit_layer_page(
     res: &mut Response,
     depot: &mut Depot,
 ) -> AppResult<()> {
+    render_layer_form(req, res, depot, false).await
+}
+
+/// Opens the layer form prefilled with a copy of an existing layer. Nothing is
+/// stored until the form is submitted to `create_layer`.
+#[handler]
+pub async fn clone_layer_page(
+    req: &mut Request,
+    res: &mut Response,
+    depot: &mut Depot,
+) -> AppResult<()> {
+    render_layer_form(req, res, depot, true).await
+}
+
+async fn render_layer_form(
+    req: &mut Request,
+    res: &mut Response,
+    depot: &mut Depot,
+    is_clone: bool,
+) -> AppResult<()> {
     let (base, _) = make_base(depot).await;
 
     let categories = get_categories().await.read().await;
@@ -146,12 +169,18 @@ pub async fn edit_layer_page(
     let catalog = get_catalog().await.read().await;
     let auth = get_auth().await.read().await;
     let groups = auth.groups.clone();
-    let layer = catalog
+    let mut layer = catalog
         .find_layer_by_id(&layer_id, StateLayer::Any)
+        .cloned()
         .ok_or(AppError::NotFound(format!("Layer {layer_id} not found")))?;
+    if is_clone {
+        let taken: Vec<&str> = catalog.layers.iter().map(|l| l.name.as_str()).collect();
+        layer.name = suggest_copy_name(&layer.name, &taken);
+    }
     let databases = get_db_registry().list_databases();
     let template = EditLayerTemplate {
-        layer: layer.clone(),
+        layer,
+        is_clone,
         categories: (categories).to_vec(),
         groups,
         databases,
@@ -436,5 +465,41 @@ mod tests {
             "{BASE}&point_clustering=true&point_cluster_radius=40&point_cluster_min_points=3&point_cluster_max_zoom=12"
         );
         assert_eq!(post(&body).await, "Some(true)|Some(40)|Some(3)|Some(12)");
+    }
+
+    fn render_form(is_clone: bool) -> String {
+        EditLayerTemplate {
+            layer: crate::models::catalog::tests::test_layer(),
+            is_clone,
+            categories: vec![],
+            groups: vec![],
+            databases: vec![],
+            base: BaseTemplateData {
+                is_auth: true,
+                is_admin: true,
+                translate: crate::i18n::I18n::new().get_all_translations("en-US"),
+                version: "0.0.0-test",
+            },
+        }
+        .render()
+        .unwrap()
+    }
+
+    #[test]
+    fn clone_form_creates_a_new_layer_prefilled_from_the_source() {
+        let html = render_form(true);
+        assert!(html.contains(r#"action="/admin/catalog/layers/create""#));
+        assert!(!html.contains("/admin/catalog/layers/update"));
+        assert!(!html.contains(r#"value="layer-1""#), "source id leaked");
+        assert!(html.contains(r#"value="parcels""#));
+        assert!(html.contains("Clone Layer"));
+    }
+
+    #[test]
+    fn edit_form_still_updates_the_existing_layer() {
+        let html = render_form(false);
+        assert!(html.contains(r#"action="/admin/catalog/layers/update""#));
+        assert!(html.contains(r#"value="layer-1""#));
+        assert!(html.contains("Edit Layer"));
     }
 }

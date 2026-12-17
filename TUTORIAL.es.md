@@ -184,6 +184,8 @@ La sección central del panel: aquí declarás las capas geográficas a publicar
 
 ![Catalog](docs/catalog.png)
 
+Para crear una capa similar a una existente, usá **Clonar** en el menú de su fila: abre el formulario de capa precargado con la misma configuración y un nombre sugerido, y no se guarda nada hasta que lo envíes. Los estilos ofrecen la misma acción.
+
 ### Estilos
 
 Definí y gestioná estilos de renderizado siguiendo la [MapLibre Style Specification](https://maplibre.org/maplibre-style-spec/): colores, símbolos, etiquetas, escalas de color. Los estilos publicados pueden ser consumidos por clientes como QGIS y MapLibre — cubierto en [Estilos](#estilos).

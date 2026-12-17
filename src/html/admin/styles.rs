@@ -8,6 +8,7 @@ use crate::{
     get_catalog, get_categories,
     html::utils::{BaseTemplateData, make_base},
     models::{catalog::Layer, category::Category, styles::Style},
+    services::utils::suggest_copy_name,
 };
 
 #[derive(Template)]
@@ -29,6 +30,8 @@ struct NewStyleTemplate {
 #[template(path = "admin/styles/edit.html")]
 struct EditStyleTemplate {
     style: Style,
+    /// Renders the form as "new style prefilled from `style`" instead of an edit.
+    is_clone: bool,
     style_json_safe: String,
     categories: Vec<Category>,
     layers: Vec<Layer>,
@@ -99,11 +102,36 @@ pub async fn edit_style_page(
     res: &mut Response,
     depot: &mut Depot,
 ) -> AppResult<()> {
+    render_style_form(req, res, depot, false).await
+}
+
+/// Opens the style form prefilled with a copy of an existing style. Nothing is
+/// stored until the form is submitted to `create_style`.
+#[handler]
+pub async fn clone_style_page(
+    req: &mut Request,
+    res: &mut Response,
+    depot: &mut Depot,
+) -> AppResult<()> {
+    render_style_form(req, res, depot, true).await
+}
+
+async fn render_style_form(
+    req: &mut Request,
+    res: &mut Response,
+    depot: &mut Depot,
+    is_clone: bool,
+) -> AppResult<()> {
     let (base, _) = make_base(depot).await;
     let id = req
         .param::<String>("id")
         .ok_or(AppError::RequestParamError("id".to_string()))?;
-    let style = Style::from_id(&id).await?;
+    let mut style = Style::from_id(&id).await?;
+    if is_clone {
+        let styles = Style::get_all_styles().await?;
+        let taken: Vec<&str> = styles.iter().map(|s| s.name.as_str()).collect();
+        style.name = suggest_copy_name(&style.name, &taken);
+    }
     let categories = get_categories().await.read().await;
     let mut layers = get_catalog().await.read().await.layers.clone();
     Layer::sort_by_category_and_name(&mut layers);
@@ -112,7 +140,8 @@ pub async fn edit_style_page(
     // unescapes "\/" back to "/" so the parsed value is unaffected.
     let style_json_safe = style.style.replace("</", "<\\/");
     let template = EditStyleTemplate {
-        style: style.clone(),
+        style,
+        is_clone,
         style_json_safe,
         categories: (categories).to_vec(),
         layers,
@@ -688,5 +717,57 @@ mod tests {
             !content_type.contains("application/json"),
             "expected a non-JSON error body, got content-type: {content_type}"
         );
+    }
+
+    fn render_form(is_clone: bool) -> String {
+        let category = Category {
+            id: "cat-1".to_string(),
+            name: "public".to_string(),
+            description: String::new(),
+        };
+        EditStyleTemplate {
+            style: Style {
+                id: "style-1".to_string(),
+                name: "roads".to_string(),
+                category,
+                description: "Road network".to_string(),
+                style: r#"{"version":8}"#.to_string(),
+            },
+            is_clone,
+            style_json_safe: r#"{"version":8}"#.to_string(),
+            categories: vec![],
+            layers: vec![],
+            base: BaseTemplateData {
+                is_auth: true,
+                is_admin: true,
+                translate: crate::i18n::I18n::new().get_all_translations("en-US"),
+                version: "0.0.0-test",
+            },
+        }
+        .render()
+        .unwrap()
+    }
+
+    /// "Apply" and the map preview act on the stored style, so a copy that
+    /// has not been saved yet must not offer them: they would overwrite or
+    /// show the source style.
+    #[test]
+    fn clone_form_creates_a_new_style_without_touching_the_source() {
+        let html = render_form(true);
+        assert!(html.contains(r#"action="/admin/styles/create""#));
+        assert!(!html.contains("/admin/styles/update"));
+        assert!(!html.contains("style-1"), "source id leaked");
+        assert!(html.contains(r#"value="roads""#));
+        assert!(html.contains(r#"{"version":8}"#));
+        assert!(html.contains("Clone Style"));
+    }
+
+    #[test]
+    fn edit_form_still_updates_the_existing_style() {
+        let html = render_form(false);
+        assert!(html.contains(r#"action="/admin/styles/update""#));
+        assert!(html.contains(r#"id="applyButton""#));
+        assert!(html.contains("/mapview/style-1"));
+        assert!(html.contains("Edit Style"));
     }
 }

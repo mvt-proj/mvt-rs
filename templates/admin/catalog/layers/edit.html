@@ -10,11 +10,11 @@
 </div>
 <div class="max-w-5xl w-full mx-auto px-6">
   <div class="box">
-    <h1 class="title mb-6 text-center">{{ base.translate["edit-layer"] }} {{ layer.alias }}</h1>
+    <h1 class="title mb-6 text-center">{% if is_clone %}{{ base.translate["clone-layer"] }}{% else %}{{ base.translate["edit-layer"] }}{% endif %} {{ layer.alias }}</h1>
 
-      <form action="/admin/catalog/layers/update" method="post">
+      <form action="/admin/catalog/layers/{% if is_clone %}create{% else %}update{% endif %}" method="post">
 
-        <input type="hidden" name="id" id="id" value="{{ layer.id }}">
+        <input type="hidden" name="id" id="id" value="{% if !is_clone %}{{ layer.id }}{% endif %}">
 
         <!--Selected category-->
         <div class="mb-4">
@@ -394,7 +394,7 @@
 
         <div class="mb-4">
           <div class="flex justify-center items-center">
-            <button class="button">{{ base.translate["update-layer"] }}</button>
+            <button class="button">{% if is_clone %}{{ base.translate["create-layer"] }}{% else %}{{ base.translate["update-layer"] }}{% endif %}</button>
           </div>
         </div>
       </form>

@@ -184,6 +184,8 @@ The central section of the panel: here you declare the geographic layers to publ
 
 ![Catalog](docs/catalog.png)
 
+To create a layer similar to an existing one, use **Clone** in its row menu: it opens the layer form prefilled with the same settings and a suggested name, and nothing is saved until you submit it. Styles offer the same action.
+
 ### Styles
 
 Define and manage rendering styles following the [MapLibre Style Specification](https://maplibre.org/maplibre-style-spec/): colors, symbols, labels, color scales. Published styles can be consumed by clients such as QGIS and MapLibre — covered in [Styling](#styling).

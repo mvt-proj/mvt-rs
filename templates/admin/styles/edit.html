@@ -20,7 +20,7 @@
     <i class="fas fa-question-circle"></i>
     <span>{{ base.translate["help"] }}</span>
   </a>
-  {% if style.is_map() %}
+  {% if !is_clone && style.is_map() %}
     <button type="button" id="btnViewMap" class="button__outline gap-2" onclick="openMapModal()">
       <i class="fas fa-map"></i>
       <span>{{ base.translate["view-map"] }}</span>
@@ -28,7 +28,7 @@
   {% endif %}
 </div>
 
-{% if style.is_map() %}
+{% if !is_clone && style.is_map() %}
   <div id="modal-map" class="modal">
     <div class="modal-card max-w-6xl w-full h-[85vh] my-8 mx-4 flex flex-col">
       <header class="modal-header shrink-0">
@@ -55,10 +55,11 @@
 
 <div class="max-w-5xl w-full mx-auto px-6">
   <div class="box">
-    <h1 class="title mb-6 text-center">{{ base.translate["edit-style"] }}: {{ style.name }}</h1>
+    <h1 class="title mb-6 text-center">{% if is_clone %}{{ base.translate["clone-style"] }}{% else %}{{ base.translate["edit-style"] }}: {{ style.name }}{% endif %}</h1>
 
-    <form action="/admin/styles/update" method="post">
+    <form action="/admin/styles/{% if is_clone %}create{% else %}update{% endif %}" method="post">
 
+      {% if !is_clone %}
       <!-- ID (readonly) -->
       <div class="mb-4">
         <label class="label">ID</label>
@@ -66,6 +67,7 @@
           <input class="input" name="id" type="text" placeholder="ID" value="{{ style.id }}" readonly>
         </div>
       </div>
+      {% endif %}
 
       <!-- Category -->
       <div class="mb-4">
@@ -239,6 +241,7 @@
 
       <!-- Buttons -->
       <div class="flex justify-center items-center gap-3">
+        {% if !is_clone %}
         <button
         id="applyButton"
         type="button"
@@ -252,7 +255,8 @@
         >
           {{ base.translate["apply-style"] }}
         </button>
-        <button class="button">{{ base.translate["update-style"] }}</button>
+        {% endif %}
+        <button class="button">{% if is_clone %}{{ base.translate["create-style"] }}{% else %}{{ base.translate["update-style"] }}{% endif %}</button>
       </div>
     </form>
   </div>

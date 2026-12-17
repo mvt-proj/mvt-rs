@@ -155,3 +155,19 @@ fn test_validate_style_json_error_is_invalid_input() {
         other => panic!("expected InvalidInput, got {other:?}"),
     }
 }
+
+#[test]
+fn suggest_copy_name_appends_copy_suffix() {
+    assert_eq!(
+        super::utils::suggest_copy_name("parcels", &["parcels"]),
+        "parcels_copy"
+    );
+}
+
+#[test]
+fn suggest_copy_name_skips_names_already_taken() {
+    assert_eq!(
+        super::utils::suggest_copy_name("parcels", &["parcels", "parcels_copy", "parcels_copy_2"]),
+        "parcels_copy_3"
+    );
+}

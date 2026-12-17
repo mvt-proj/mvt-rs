@@ -113,6 +113,18 @@
 
                   <li>
                     <a
+                      class="block px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-700 items-center space-x-2"
+                      href="/admin/styles/clone/{{ style.id }}"
+                      role="menuitem"
+                      onclick="closeDropdown('{{ style.id }}')"
+                    >
+                      <span class="w-5"><i class="fas fa-clone"></i></span>
+                      <span>{{ translate["clone"] }}</span>
+                    </a>
+                  </li>
+
+                  <li>
+                    <a
                       class="block px-3 py-2 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 items-center space-x-2"
                       href="/admin/styles/delete/{{ style.id }}"
                       onclick="event.preventDefault(); openDeleteModal(this.href, '{{ translate["confirm-delete-style"] }}'); closeDropdown('{{ style.id }}');"

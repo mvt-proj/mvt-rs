@@ -126,6 +126,7 @@ mod tests {
             "confirm-delete-cache",
             "delete-cache",
             "edit",
+            "clone",
             "confirm-delete-layer",
             "delete",
         ]
@@ -221,5 +222,22 @@ mod tests {
         let html = template.render().unwrap();
 
         assert!(!html.contains("Metadatos"));
+    }
+
+    #[test]
+    fn clone_action_is_offered_only_in_the_admin_context() {
+        let layers = vec![test_layer("layer-1", false)];
+        let render = |is_admin_context| {
+            CatalogTableTemplate {
+                layers: &layers,
+                is_admin_context,
+                translate: full_translate(),
+            }
+            .render()
+            .unwrap()
+        };
+
+        assert!(render(true).contains("/admin/catalog/layers/clone/layer-1"));
+        assert!(!render(false).contains("/layers/clone/"));
     }
 }

@@ -169,6 +169,7 @@ fn build_admin_styles_routes() -> Router {
         .push(Router::with_path("new").get(html::admin::styles::new_style_page))
         .push(Router::with_path("create").post(html::admin::styles::create_style))
         .push(Router::with_path("edit/{id}").get(html::admin::styles::edit_style_page))
+        .push(Router::with_path("clone/{id}").get(html::admin::styles::clone_style_page))
         .push(Router::with_path("update").post(html::admin::styles::update_style))
         .push(Router::with_path("delete/{id}").get(html::admin::styles::delete_style))
         .push(
@@ -224,6 +225,7 @@ fn build_admin_catalog_routes() -> Router {
         .push(Router::with_path("layers/new").get(html::admin::catalog::new_layer_page))
         .push(Router::with_path("layers/create").post(html::admin::catalog::create_layer))
         .push(Router::with_path("layers/edit/{id}").get(html::admin::catalog::edit_layer_page))
+        .push(Router::with_path("layers/clone/{id}").get(html::admin::catalog::clone_layer_page))
         .push(Router::with_path("layers/delete/{id}").get(html::admin::catalog::delete_layer))
         .push(Router::with_path("layers/update").post(html::admin::catalog::update_layer))
         .push(

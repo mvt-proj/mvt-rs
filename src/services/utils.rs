@@ -361,6 +361,21 @@ pub fn normalize_name(name: &str) -> AppResult<String> {
     Ok(result.to_string())
 }
 
+/// Suggests a free name for a copy of `name`: `<name>_copy`, then
+/// `<name>_copy_2`, `<name>_copy_3`... Names have no uniqueness constraint in
+/// the database and lookups return the first match, so a repeated name would
+/// leave the copy unreachable.
+pub fn suggest_copy_name(name: &str, taken: &[&str]) -> String {
+    let base = format!("{name}_copy");
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while taken.contains(&candidate.as_str()) {
+        candidate = format!("{base}_{n}");
+        n += 1;
+    }
+    candidate
+}
+
 /// Validates that a style payload is parseable JSON before persisting it.
 /// Full MapLibre spec validation happens client-side; this is the server's
 /// defense in depth so a broken style can never reach the database (where

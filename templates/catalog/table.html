@@ -206,6 +206,20 @@
                         </a>
                       </li>
 
+                      <!-- Clone -->
+                      <li>
+                        <a
+                          class="block px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-700 items-center space-x-2"
+                          href='/admin/catalog/layers/clone/{{ layer.id }}'
+                          role="menuitem"
+                          onclick='closeDropdown("{{ layer.id }}")'
+                          title='{{ translate["clone"] }}'
+                        >
+                          <span class="w-5"><i class="fas fa-clone"></i></span>
+                          <span>{{ translate["clone"] }}</span>
+                        </a>
+                      </li>
+
                       <!-- Delete publication -->
                       <li>
                         <a

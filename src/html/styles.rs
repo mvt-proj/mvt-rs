@@ -96,3 +96,36 @@ pub async fn table_styles_admin(
 ) -> AppResult<()> {
     render_styles_table(req, res, depot, true).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::category::Category;
+
+    #[test]
+    fn clone_action_is_offered_only_in_the_admin_context() {
+        let styles = vec![Style {
+            id: "style-1".to_string(),
+            name: "roads".to_string(),
+            category: Category {
+                id: "cat-1".to_string(),
+                name: "public".to_string(),
+                description: String::new(),
+            },
+            description: String::new(),
+            style: "{}".to_string(),
+        }];
+        let render = |is_admin_context| {
+            StylesTableTemplate {
+                styles: &styles,
+                is_admin_context,
+                translate: crate::i18n::I18n::new().get_all_translations("en-US"),
+            }
+            .render()
+            .unwrap()
+        };
+
+        assert!(render(true).contains("/admin/styles/clone/style-1"));
+        assert!(!render(false).contains("/styles/clone/"));
+    }
+}
