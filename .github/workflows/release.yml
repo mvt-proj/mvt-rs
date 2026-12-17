@@ -15,15 +15,15 @@ jobs:
       - name: Build Windows Release
         uses: ./.github/workflows/deployment/release/windows
 
-  build-macos:
-    runs-on: macos-latest
-    continue-on-error: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4.2.2
+  # build-macos:
+  #  runs-on: macos-latest
+  #  continue-on-error: true
+  #  steps:
+  #    - name: Checkout
+  #      uses: actions/checkout@v4.2.2
 
-      - name: Build MacOs Release
-        uses: ./.github/workflows/deployment/release/macos
+  #    - name: Build MacOs Release
+  #      uses: ./.github/workflows/deployment/release/macos
 
   build-linux:
     runs-on: ubuntu-latest
@@ -48,7 +48,7 @@ jobs:
     name: Deploy Release
     needs:
       - build-windows
-      - build-macos
+      # - build-macos
       - build-linux
       # - build-freebsd
     runs-on: ubuntu-24.04
@@ -59,11 +59,11 @@ jobs:
         name: release-builds-windows
         path: builds
 
-    - name: Download macOS artifact
-      uses: actions/download-artifact@v4.3.0
-      with:
-        name: release-builds-macos
-        path: builds
+    # - name: Download macOS artifact
+    #  uses: actions/download-artifact@v4.3.0
+    #  with:
+    #    name: release-builds-macos
+    #    path: builds
 
     - name: Download Linux artifact
       uses: actions/download-artifact@v4.3.0
