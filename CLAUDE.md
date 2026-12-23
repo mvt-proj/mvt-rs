@@ -125,6 +125,7 @@ Config is loaded in priority order: CLI args > YAML file > Environment variables
 
 **Optional server settings:**
 - `server.public_url` — public base URL for absolute URLs in TileJSON responses (default: derived from request headers). Env var: `MVT_SERVER__PUBLIC_URL`
+- `server.compression` — compress responses in the server itself (default: `false`, left to the reverse proxy). Env var: `MVT_SERVER__COMPRESSION`
 
 **Clustering (optional):** `cluster.mode` (`standalone` | `shared` | `owner` | `client`) keeps the in-memory config (catalog, categories, users, groups, styles) fresh across several instances behind a load balancer. Non-standalone modes require a shared Redis cache. See `config.example.yaml`'s `cluster:` section and `docs/clustering.md`.
 

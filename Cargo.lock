@@ -2705,6 +2705,7 @@ dependencies = [
  "mimalloc",
  "mime_guess",
  "mlua",
+ "moka",
  "prometheus",
  "qml2maplibre",
  "redis",
@@ -2713,6 +2714,7 @@ dependencies = [
  "salvo",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sld2maplibre",
  "sqlx",
  "sysinfo",
@@ -3979,6 +3981,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a964f16a9450514076d33787e505e1f47d7e6ad69ba151cbc6d96052cbcee45"
 dependencies = [
  "salvo-cache",
+ "salvo-compression",
  "salvo-cors",
  "salvo-jwt-auth",
  "salvo-oapi",
@@ -4002,6 +4005,25 @@ dependencies = [
  "salvo_core",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "salvo-compression"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b57fb87857cd60e63baa329675c1159d1834b94b6a8af98cc2ba1aac6982ea7"
+dependencies = [
+ "brotli",
+ "bytes",
+ "flate2",
+ "futures-util",
+ "indexmap",
+ "salvo_core",
+ "smallvec",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zstd",
 ]
 
 [[package]]

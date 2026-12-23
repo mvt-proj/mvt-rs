@@ -278,6 +278,33 @@ fn select_sql(
     )
 }
 
+/// SQL for the `_labels` sub-layer, anchored on `label_expr`. The template
+/// filters on `label_expr`, which no index covers, so this adds the same
+/// check on the indexed `geom`: a point on a surface is always inside the
+/// geometry's box, so it never drops a label.
+fn render_label_sql(
+    layer: &Layer,
+    geom: &str,
+    label_expr: &str,
+    query_placeholder: Option<&str>,
+    limit_clause: &str,
+) -> String {
+    let indexed_filter = format!(
+        " AND {geom} && ST_Transform(ST_TileEnvelope($1, $2, $3), $7){}",
+        query_placeholder.unwrap_or("")
+    );
+    render_sql(
+        build_sql_template(layer.sql_mode.as_deref().unwrap_or("CTE")),
+        &convert_fields(&layer.fields),
+        &layer.schema,
+        &layer.table_name,
+        label_expr,
+        &format!("ST_Transform({label_expr}, 3857)"),
+        Some(&indexed_filter),
+        limit_clause,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_layer_query(
     pg_pool: &PgPool,
@@ -330,7 +357,6 @@ pub async fn query_database(
 ) -> AppResult<Bytes> {
     let name = &layer_conf.name;
     let geom = layer_conf.geom.as_deref().unwrap_or("geom");
-    let sql_mode = layer_conf.sql_mode.as_deref().unwrap_or("CTE");
     let srid = layer_conf.srid.unwrap_or(DEFAULT_SRID);
 
     let query_placeholder = if !where_clause.is_empty() {
@@ -389,14 +415,10 @@ pub async fn query_database(
     let tile = match &label_expr {
         Some(expr) => {
             let label_name = format!("{name}_labels");
-            let label_mvt_geom = format!("ST_Transform({expr}, 3857)");
-            let label_sql = render_sql(
-                build_sql_template(sql_mode),
-                &convert_fields(&layer_conf.fields),
-                &layer_conf.schema,
-                &layer_conf.table_name,
+            let label_sql = render_label_sql(
+                &layer_conf,
+                geom,
                 expr,
-                &label_mvt_geom,
                 query_placeholder.as_deref(),
                 &limit_clause,
             );
@@ -805,5 +827,29 @@ mod tests {
         let sql = select_sql(&layer, 9, 10, 20, None, "ORDER BY RANDOM() LIMIT 5");
         assert!(!sql.contains("UNION ALL"), "{sql}");
         assert!(sql.contains("LIMIT 5"), "{sql}");
+    }
+
+    // A filter on `ST_PointOnSurface(geom)` alone can't use the GiST index
+    // on `geom`, so every label tile would scan the whole table.
+    #[test]
+    fn label_sql_prefilters_on_the_indexed_geometry_column() {
+        let layer = test_layer();
+        for sql_mode in ["CTE", "subquery"] {
+            let layer = Layer {
+                sql_mode: Some(sql_mode.to_string()),
+                ..layer.clone()
+            };
+            let sql = render_label_sql(
+                &layer,
+                "geom",
+                "ST_PointOnSurface(geom)",
+                Some(" AND (kind = $9)"),
+                "",
+            );
+            let envelope = "ST_Transform(ST_TileEnvelope($1, $2, $3), $7)";
+            assert!(sql.contains(&format!("AND geom && {envelope}")), "{sql}");
+            assert!(sql.contains(&format!("WHERE ST_PointOnSurface(geom) && {envelope}")));
+            assert!(sql.contains("AND (kind = $9)"));
+        }
     }
 }

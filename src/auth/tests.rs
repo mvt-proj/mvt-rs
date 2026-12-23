@@ -2,7 +2,7 @@ use super::models::{
     Auth, Group, JwtClaims, User, count_group_references, refresh_group_references,
     resolve_updated_password,
 };
-use super::utils::decode_basic_auth;
+use super::utils::{decode_basic_auth, recently_verified};
 use crate::models::catalog::Layer;
 use crate::models::category::Category;
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
@@ -650,4 +650,35 @@ fn test_jwtclaims_is_admin_empty_groups() {
         exp: 0,
     };
     assert!(!claims.is_admin());
+}
+
+// QGIS sends Basic credentials with every tile; running Argon2 (slow on
+// purpose) for each one is what the cache avoids.
+#[test]
+fn a_successful_basic_check_is_remembered_for_that_hash_and_password() {
+    let mut auth = create_test_auth();
+    let user = create_test_user(&auth, "cached", "c@test.com", "right", vec![]);
+    let old_hash = user.password.clone();
+    auth.users.push(user);
+
+    assert!(!recently_verified(&old_hash, "right"));
+    assert!(auth.validate_user("cached", "right"));
+    assert!(recently_verified(&old_hash, "right"));
+    assert!(auth.validate_user("cached", "right"));
+
+    // A password change replaces the stored hash, which voids the entry.
+    auth.users[0].password = auth.get_encrypt_psw("changed".to_string()).unwrap();
+    assert!(!auth.validate_user("cached", "right"));
+}
+
+#[test]
+fn a_failed_basic_check_is_never_remembered() {
+    let mut auth = create_test_auth();
+    let user = create_test_user(&auth, "failing", "f@test.com", "right", vec![]);
+    let hash = user.password.clone();
+    auth.users.push(user);
+
+    assert!(!auth.validate_user("failing", "wrong"));
+    assert!(!recently_verified(&hash, "wrong"));
+    assert!(!auth.validate_user("failing", "wrong"));
 }

@@ -4,8 +4,10 @@ use crate::{
     models::catalog::Layer,
     services::utils::validate_filter,
 };
+use moka::future::Cache;
 use serde::Serialize;
 use sqlx::{FromRow, PgPool, Row};
+use std::{sync::LazyLock, time::Duration};
 
 #[derive(FromRow, Serialize, Debug)]
 pub struct Schema {
@@ -36,7 +38,7 @@ pub struct Srid {
     pub name: i32,
 }
 
-#[derive(FromRow, Serialize, Debug)]
+#[derive(FromRow, Serialize, Debug, Clone)]
 pub struct Extent {
     pub xmin: f64,
     pub ymin: f64,
@@ -210,6 +212,54 @@ pub async fn query_srid(
     Ok(data.unwrap_or(Srid { name: 0 }))
 }
 
+/// Results of `extent_scan_sql`, keyed by database and query. Concurrent
+/// requests for the same relation share a single scan; failures aren't kept.
+static EXTENT_SCANS: LazyLock<Cache<String, Extent>> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(1_000)
+        .time_to_live(Duration::from_secs(10 * 60))
+        .build()
+});
+
+/// Extent of every row in EPSG:4326, for relations without usable statistics
+/// (views, tables never analyzed). Reads the whole relation, but only
+/// transforms the aggregated box: doing it per vertex took ~20x longer. The
+/// box edges are segmentized because they curve when reprojected.
+fn extent_scan_sql(schema: &str, table: &str, geom: &str) -> String {
+    let geom_col = escape_identifier(geom);
+    let schema_safe = escape_identifier(schema);
+    let table_safe = escape_identifier(table);
+
+    format!(
+        r#"
+        WITH box AS (
+            SELECT ST_SetSRID(ST_Extent({geom})::geometry, MAX(ST_SRID({geom}))) AS g
+            FROM {schema}.{table}
+        ), extent AS (
+            SELECT ST_Transform(
+                ST_Segmentize(
+                    g,
+                    COALESCE(NULLIF(GREATEST(
+                        ST_XMax(g) - ST_XMin(g), ST_YMax(g) - ST_YMin(g)
+                    ) / 50, 0), 1)
+                ),
+                4326
+            ) AS g
+            FROM box
+        )
+        SELECT
+            COALESCE(ST_XMin(g), -180) AS xmin,
+            COALESCE(ST_YMin(g), -90) AS ymin,
+            COALESCE(ST_XMax(g), 180) AS xmax,
+            COALESCE(ST_YMax(g), 90) AS ymax
+        FROM extent
+        "#,
+        geom = geom_col,
+        schema = schema_safe,
+        table = table_safe
+    )
+}
+
 pub async fn query_extent(layer: &Layer) -> AppResult<Extent> {
     let pg_pool: PgPool = get_db_registry()
         .get_pool(&layer.database_id)
@@ -238,29 +288,17 @@ pub async fn query_extent(layer: &Layer) -> AppResult<Extent> {
         return Ok(ext);
     }
 
-    let geom_col = escape_identifier(&layer.get_geom());
-    let schema_safe = escape_identifier(&layer.schema);
-    let table_safe = escape_identifier(&layer.table_name);
+    let sql_calc = extent_scan_sql(&layer.schema, &layer.table_name, &layer.get_geom());
 
-    let sql_calc = format!(
-        r#"
-        SELECT
-            COALESCE(ST_XMin(ST_Extent(ST_Transform({geom}, 4326))), -180) AS xmin,
-            COALESCE(ST_YMin(ST_Extent(ST_Transform({geom}, 4326))), -90) AS ymin,
-            COALESCE(ST_XMax(ST_Extent(ST_Transform({geom}, 4326))), 180) AS xmax,
-            COALESCE(ST_YMax(ST_Extent(ST_Transform({geom}, 4326))), 90) AS ymax
-        FROM {schema}.{table}
-        "#,
-        geom = geom_col,
-        schema = schema_safe,
-        table = table_safe
-    );
-
-    let extent = sqlx::query_as::<_, Extent>(sqlx::AssertSqlSafe(sql_calc))
-        .fetch_one(&pg_pool)
-        .await?;
-
-    Ok(extent)
+    let key = format!("{}\n{sql_calc}", layer.database_id);
+    EXTENT_SCANS
+        .try_get_with(key, async {
+            sqlx::query_as::<_, Extent>(sqlx::AssertSqlSafe(sql_calc))
+                .fetch_one(&pg_pool)
+                .await
+        })
+        .await
+        .map_err(|e| AppError::DatabaseError(e.to_string()))
 }
 
 /// Returns the distinct values of `field` on `schema.table`, grouped and
@@ -592,5 +630,13 @@ mod tests {
     fn null_or_value_maps_none_to_json_null() {
         assert_eq!(null_or_value::<i64>(None), serde_json::Value::Null);
         assert_eq!(null_or_value(Some(5i64)), serde_json::json!(5));
+    }
+
+    #[test]
+    fn extent_scan_transforms_the_aggregated_box_and_not_each_row() {
+        let sql = extent_scan_sql("public", "parcels", "geom");
+        assert!(sql.contains(r#"ST_Extent("geom")"#), "{sql}");
+        assert!(!sql.contains(r#"ST_Transform("geom""#), "{sql}");
+        assert!(sql.contains(r#"FROM "public"."parcels""#));
     }
 }

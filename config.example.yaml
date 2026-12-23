@@ -17,6 +17,11 @@ server:
   # (X-Forwarded-Proto / X-Forwarded-Host / Host).
   # Env var: MVT_SERVER__PUBLIC_URL
   # public_url: "https://tiles.example.com"
+  # Compress responses (zstd, gzip, brotli) in the server itself. Off by
+  # default: the reverse proxy in front normally does it. Enable it when the
+  # server is exposed directly.
+  # Env var: MVT_SERVER__COMPRESSION
+  compression: false
 
 # ─── PostgreSQL Databases ─────────────────────────────────────────────────────
 # At least one entry named "default" is required.

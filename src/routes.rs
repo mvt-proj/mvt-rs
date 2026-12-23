@@ -2,8 +2,9 @@ use include_dir::{Dir, include_dir};
 use mime_guess::from_path;
 use salvo::cache::{Cache, MokaStore, RequestIssuer};
 use salvo::catcher::Catcher;
+use salvo::compression::{Compression, CompressionLevel};
 use salvo::cors::{self as cors, Cors};
-use salvo::http::header::CONTENT_DISPOSITION;
+use salvo::http::header::{CONTENT_DISPOSITION, HeaderValue};
 use salvo::logging::Logger;
 use salvo::prelude::*;
 use salvo::rate_limiter::{
@@ -28,6 +29,16 @@ const STATIC_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
 // HANDLERS
 // ============================================================================
 
+/// Static URLs carry no version, so scripts and styles must revalidate (a
+/// cheap 304) to pick up an upgrade; fonts and images rarely change.
+fn static_cache_control(path: &str) -> &'static str {
+    if path.starts_with("webfonts/") || path.starts_with("images/") {
+        "public, max-age=604800"
+    } else {
+        "no-cache"
+    }
+}
+
 #[handler]
 async fn serve_static(req: &mut Request, res: &mut Response) {
     let path = req.uri().path().trim_start_matches("/static/");
@@ -39,6 +50,19 @@ async fn serve_static(req: &mut Request, res: &mut Response) {
             res.headers_mut().insert("Content-Type", header_value);
         } else if let Ok(fallback_value) = "application/octet-stream".parse() {
             res.headers_mut().insert("Content-Type", fallback_value);
+        }
+
+        let etag = tiles::compute_etag(file.contents());
+        if let Ok(value) = etag.parse() {
+            res.headers_mut().insert("ETag", value);
+        }
+        res.headers_mut().insert(
+            "Cache-Control",
+            HeaderValue::from_static(static_cache_control(path)),
+        );
+        if tiles::is_not_modified(req, &etag) {
+            res.status_code(StatusCode::NOT_MODIFIED);
+            return;
         }
 
         let _ = res.write_body(file.contents());
@@ -485,8 +509,37 @@ async fn strip_tile_cookie(
 ) {
     ctrl.call_next(req, depot, res).await;
     if req.uri().path().starts_with("/services/tiles/") {
+        // The session cookie waits in the jar, which Salvo turns into headers
+        // only after every middleware has run.
+        *res.cookies_mut() = Default::default();
         res.headers_mut().remove("set-cookie");
     }
+}
+
+/// Adds response compression to `service` when `server.compression` is on.
+fn with_compression(service: Service, enabled: bool) -> Service {
+    if !enabled {
+        return service;
+    }
+    let content_types = [
+        "text/*",
+        "application/javascript",
+        "application/json",
+        "application/geo+json",
+        "application/x-protobuf",
+        "image/svg+xml",
+    ]
+    .map(|mime| mime.parse().expect("valid mime type"));
+
+    // Fastest: tiles are compressed on every request, cached or not.
+    service.hoop(
+        Compression::new()
+            .disable_all()
+            .enable_zstd(CompressionLevel::Fastest)
+            .enable_gzip(CompressionLevel::Fastest)
+            .enable_brotli(CompressionLevel::Fastest)
+            .content_types(&content_types),
+    )
 }
 
 /// Reduced router for `cluster.mode = client`: no SQLite, so only memory-served
@@ -507,7 +560,7 @@ pub fn client_app_router(settings: &Settings, i18n_service: Arc<I18n>) -> Servic
         .push(build_services_routes(settings, cache_5s))
         .push(Router::with_path("static/{**path}").get(serve_static));
 
-    Service::new(router)
+    with_compression(Service::new(router), settings.server.compression)
         .hoop(strip_tile_cookie)
         .hoop(cors_handler)
         .catcher(Catcher::default().hoop(html::errors::handle_errors))
@@ -537,7 +590,7 @@ pub fn app_router(settings: &Settings, i18n_service: Arc<I18n>) -> Service {
         router = router.push(crate::cluster::api::build_internal_routes());
     }
 
-    Service::new(router)
+    with_compression(Service::new(router), settings.server.compression)
         .hoop(strip_tile_cookie) // outermost: after-phase runs after session_handler
         .hoop(cors_handler)
         .catcher(Catcher::default().hoop(html::errors::handle_errors))
@@ -718,6 +771,90 @@ mod tests {
                 (StatusCode::SEE_OTHER, Some("/admin".to_string())),
                 "POST {path}"
             );
+        }
+    }
+
+    async fn tile_response(compression: bool) -> Response {
+        #[handler]
+        async fn tile(res: &mut Response) {
+            res.headers_mut().insert(
+                "content-type",
+                "application/x-protobuf;type=mapbox-vector".parse().unwrap(),
+            );
+            res.headers_mut().insert("etag", "\"v1\"".parse().unwrap());
+            res.body(salvo::http::ResBody::Once(vec![b'a'; 4096].into()));
+        }
+        let service = with_compression(Service::new(Router::new().get(tile)), compression);
+        TestClient::get("http://127.0.0.1:5800/")
+            .add_header("accept-encoding", "gzip", true)
+            .send(&service)
+            .await
+    }
+
+    #[tokio::test]
+    async fn tiles_are_compressed_only_when_enabled() {
+        let encoding = |res: &Response| res.headers().get("content-encoding").cloned();
+        assert_eq!(encoding(&tile_response(false).await), None);
+        assert_eq!(encoding(&tile_response(true).await).unwrap(), "gzip");
+    }
+
+    async fn static_response(path: &str, if_none_match: Option<&str>) -> Response {
+        let service = Service::new(Router::with_path("static/{**path}").get(serve_static));
+        let mut req = TestClient::get(format!("http://127.0.0.1:5800/static/{path}"));
+        if let Some(etag) = if_none_match {
+            req = req.add_header("if-none-match", etag, true);
+        }
+        req.send(&service).await
+    }
+
+    fn header(res: &Response, name: &str) -> String {
+        res.headers()
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_string())
+            .unwrap_or_default()
+    }
+
+    // Scripts and styles have no version in their URL, so they revalidate;
+    // fonts and images practically never change.
+    #[tokio::test]
+    async fn static_files_are_cacheable() {
+        let script = static_response("js/mvt.js", None).await;
+        assert_eq!(header(&script, "cache-control"), "no-cache");
+        let font = static_response("webfonts/fa-solid-900.woff2", None).await;
+        assert_eq!(header(&font, "cache-control"), "public, max-age=604800");
+    }
+
+    #[tokio::test]
+    async fn static_files_answer_304_when_unchanged() {
+        let etag = header(&static_response("js/mvt.js", None).await, "etag");
+        assert!(!etag.is_empty());
+        let mut unchanged = static_response("js/mvt.js", Some(&etag)).await;
+        assert_eq!(unchanged.status_code, Some(StatusCode::NOT_MODIFIED));
+        assert!(unchanged.take_bytes(None).await.unwrap().is_empty());
+        let changed = static_response("js/mvt.js", Some("\"other\"")).await;
+        assert_ne!(changed.status_code, Some(StatusCode::NOT_MODIFIED));
+    }
+
+    // nginx doesn't cache a response that carries `Set-Cookie`.
+    #[tokio::test]
+    async fn tile_responses_carry_no_session_cookie() {
+        #[handler]
+        async fn ok(res: &mut Response) {
+            res.render("ok");
+        }
+        let session = SessionHandler::builder(CookieStore::new(), &[7u8; 64])
+            .build()
+            .unwrap();
+        let service = Service::new(Router::with_path("{**path}").hoop(session).get(ok))
+            .hoop(strip_tile_cookie);
+
+        for (path, expected) in [("services/tiles/a:b/0/0/0.pbf", false), ("catalog", true)] {
+            let res = TestClient::get(format!("http://127.0.0.1:5800/{path}"))
+                .send(&service)
+                .await;
+            let has_cookie =
+                res.cookies().iter().next().is_some() || res.headers().contains_key("set-cookie");
+            assert_eq!(has_cookie, expected, "{path}");
         }
     }
 }

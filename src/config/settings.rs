@@ -25,6 +25,10 @@ pub struct ServerConfig {
     /// e.g. "https://tiles.example.com". When unset, the URL is derived
     /// from the request (X-Forwarded-Proto / X-Forwarded-Host / Host).
     pub public_url: Option<String>,
+    /// Compress responses in the server itself. Off by default: normally the
+    /// reverse proxy in front does it.
+    #[serde(default)]
+    pub compression: bool,
 }
 
 fn default_host() -> String {
@@ -313,6 +317,7 @@ mod tests {
                 host: "0.0.0.0".to_string(),
                 port: 5887,
                 public_url: None,
+                compression: false,
             },
             database: DatabaseConfig {
                 sqlite_path: "mvtrs.db".to_string(),
@@ -473,5 +478,21 @@ mod tests {
     #[test]
     fn default_max_distinct_values_is_100() {
         assert_eq!(default_max_distinct_values(), 100);
+    }
+
+    #[test]
+    fn response_compression_is_off_unless_configured() {
+        let parse = |yaml: &str| {
+            config::Config::builder()
+                .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
+                .build()
+                .unwrap()
+                .try_deserialize::<Settings>()
+                .unwrap()
+                .server
+                .compression
+        };
+        assert!(!parse("server: {port: 5887}"));
+        assert!(parse("server: {compression: true}"));
     }
 }

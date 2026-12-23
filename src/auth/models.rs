@@ -12,7 +12,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::catalog::Layer;
 use crate::{get_auth, get_catalog, get_jwt_secret};
 
-use super::utils::decode_basic_auth;
+use super::utils::{decode_basic_auth, recently_verified, remember_verified};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
@@ -310,20 +310,19 @@ impl Auth {
     }
 
     pub fn validate_user(&self, username: &str, psw: &str) -> bool {
-        for user in self.users.clone().into_iter() {
-            if username == user.username {
-                // Manejar el error de validación de password correctamente
-                match self.validate_psw(user, psw) {
-                    Ok(true) => return true,
-                    Ok(false) | Err(_) => {
-                        warn!(username = %username, "Invalid password attempt");
-                        return false;
-                    }
-                }
-            }
+        let Some(user) = self.find_user_by_name(username) else {
+            warn!(username = %username, "User not found");
+            return false;
+        };
+        if recently_verified(&user.password, psw) {
+            return true;
         }
-        warn!(username = %username, "User not found");
-        false
+        if !self.validate_psw(user.clone(), psw).unwrap_or(false) {
+            warn!(username = %username, "Invalid password attempt");
+            return false;
+        }
+        remember_verified(&user.password, psw);
+        true
     }
 
     pub fn get_user_by_authorization(&self, authorization: &str) -> AppResult<Option<&User>> {

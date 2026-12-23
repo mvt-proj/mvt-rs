@@ -16,9 +16,9 @@ use crate::{
 
 /// FNV-1a 64-bit hash of an arbitrary string. Used to produce ETags from
 /// structured inputs (layer_name:z:x:y:version) without touching tile bytes.
-fn compute_etag(input: &str) -> String {
+pub(crate) fn compute_etag(input: &[u8]) -> String {
     let mut hash: u64 = 14695981039346656037;
-    for byte in input.as_bytes() {
+    for byte in input {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(1099511628211);
     }
@@ -36,12 +36,21 @@ fn cache_control(max_cache_age: u64) -> String {
     }
 }
 
+/// Whether an `If-None-Match` value names `etag`. Uses weak comparison, as
+/// RFC 9110 requires for this header: whoever compresses the response (a
+/// proxy or this server) turns the ETag into its `W/` form.
+fn etag_matches(if_none_match: &str, etag: &str) -> bool {
+    if_none_match
+        .split(',')
+        .any(|candidate| candidate.trim().trim_start_matches("W/") == etag)
+}
+
 /// Returns true if the client already has the current version (ETag match).
-fn is_not_modified(req: &Request, etag: &str) -> bool {
+pub(crate) fn is_not_modified(req: &Request, etag: &str) -> bool {
     req.headers()
         .get("if-none-match")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v == etag)
+        .map(|v| etag_matches(v, etag))
         .unwrap_or(false)
 }
 
@@ -142,7 +151,7 @@ pub async fn get_single_layer_tile(
     // Plugin layers can change per request (time, user) independently of tile version.
     if !has_filters && !has_plugin {
         let version = get_cache_wrapper().get_layer_version(&layer_key).await;
-        let etag = compute_etag(&format!("{layer_key}:{z}:{x}:{y}:{version}"));
+        let etag = compute_etag(format!("{layer_key}:{z}:{x}:{y}:{version}").as_bytes());
 
         // Early exit: browser already has the current version.
         // No DB query, no cache read.
@@ -313,7 +322,7 @@ pub async fn get_composite_layers_tile(
         etag_input.push(':');
         etag_input.push_str(&version.to_string());
     }
-    let etag = compute_etag(&etag_input);
+    let etag = compute_etag(etag_input.as_bytes());
 
     if !any_has_plugin && is_not_modified(req, &etag) {
         set_cache_headers(res, &etag, min_cache_age);
@@ -433,7 +442,7 @@ pub async fn get_category_layers_tile(
         etag_input.push(':');
         etag_input.push_str(&version.to_string());
     }
-    let etag = compute_etag(&etag_input);
+    let etag = compute_etag(etag_input.as_bytes());
 
     if !any_has_plugin && is_not_modified(req, &etag) {
         set_cache_headers(res, &etag, min_cache_age);
@@ -488,4 +497,24 @@ pub async fn get_category_layers_tile(
     }
     res.body(salvo::http::ResBody::Once(final_output));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Compressing a response (here or in a proxy) turns its ETag weak, and
+    // that weak form is what the client sends back.
+    #[test]
+    fn if_none_match_accepts_the_weak_form_of_the_etag() {
+        assert!(etag_matches("W/\"abc\"", "\"abc\""));
+        assert!(etag_matches("\"abc\"", "\"abc\""));
+    }
+
+    #[test]
+    fn if_none_match_accepts_a_list_and_rejects_other_etags() {
+        assert!(etag_matches("\"old\", W/\"abc\"", "\"abc\""));
+        assert!(!etag_matches("\"old\", W/\"other\"", "\"abc\""));
+        assert!(!etag_matches("", "\"abc\""));
+    }
 }

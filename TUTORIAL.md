@@ -81,6 +81,7 @@ server:
   # Public base URL used to build absolute URLs (e.g. in TileJSON responses).
   # Set it when running behind a proxy or load balancer.
   # public_url: "https://tiles.example.com"
+  # compression: true   # off by default: the reverse proxy normally compresses
 
 # At least one entry named "default" is required.
 postgres_databases:
@@ -127,6 +128,7 @@ Some notes:
 - `cluster` only matters when running several instances behind a load balancer — see [docs/clustering.md](docs/clustering.md). Any non-standalone mode requires a shared Redis cache.
 - Every setting can also be provided as an environment variable with the `MVT_` prefix and `__` as sub-key separator, e.g. `MVT_SERVER__PORT=5887`.
 - When running behind a proxy or load balancer, set `server.public_url` so absolute URLs (e.g. in TileJSON responses) use your public domain.
+- Response compression is left to the reverse proxy. If the server is exposed directly, set `server.compression: true` (env `MVT_SERVER__COMPRESSION`) to compress tiles and JSON with zstd, gzip or brotli.
 
 ### Loading priority
 
