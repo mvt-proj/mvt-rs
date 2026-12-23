@@ -601,6 +601,12 @@
           console.error("Error:", error);
         });
 
+      // Going back to the empty option leaves nothing to check.
+      if (!tableValue) {
+        document.getElementById("spatial-index-warning").innerHTML = "";
+        return;
+      }
+
       var spatialIndexUrl =
         "/admin/database/spatial_index?database_id=" + encodeURIComponent(dbId) +
         "&schema=" + encodeURIComponent(schemaValue) +

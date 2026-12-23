@@ -216,7 +216,8 @@
         </div>
 
         <!-- spatial index warning -->
-        <div id="spatial-index-warning" class="mb-4"></div>
+        <div id="spatial-index-warning" class="mb-4"
+          data-saved-schema="{{ layer.schema }}" data-saved-table="{{ layer.table_name }}"></div>
 
         <!-- sql_mode -->
         <div class="mb-4">
@@ -433,6 +434,37 @@
   }
   toggleLabelLayer();
 
+  // The page dispatches its own change events while loading; only the ones made
+  // by the user are trusted.
+  let locationChangedByUser = false;
+  document.body.addEventListener('change', function(event) {
+    if (event.isTrusted && ['database_id', 'schema', 'table'].includes(event.target.name)) {
+      locationChangedByUser = true;
+    }
+  }, true);
+
+  function checkSpatialIndex(schemaValue, tableValue) {
+    var url = '/admin/database/spatial_index?database_id=' +
+              encodeURIComponent(document.querySelector('[name="database_id"]').value) +
+              '&schema=' + encodeURIComponent(schemaValue) +
+              '&table=' + encodeURIComponent(tableValue) +
+              '&geometry=' + encodeURIComponent(document.querySelector('[name="geom"]').value);
+
+    fetch(url)
+      .then(response => {
+        if (!response.ok) {
+          throw new Error('Error al verificar el índice espacial');
+        }
+        return response.text();
+      })
+      .then(html => {
+        document.getElementById('spatial-index-warning').innerHTML = html;
+      })
+      .catch(error => {
+        console.error('Error:', error);
+      });
+  }
+
   document.body.addEventListener('htmx:afterSwap', function(event) {
     if (event.detail.target.id === 'schema-select-container') {
       const schemaSelect = document.querySelector('[name="schema"]');
@@ -449,6 +481,13 @@
         tableSelect.value = "{{ layer.table_name }}";
         if (tableSelect.value) {
           tableSelect.dispatchEvent(new Event('change'));
+        } else if (locationChangedByUser) {
+          document.getElementById('spatial-index-warning').innerHTML = '';
+        } else {
+          // The saved table isn't in the list (dropped, or a foreign table), so
+          // no table change will trigger the check: run it on the saved values.
+          const saved = document.getElementById('spatial-index-warning').dataset;
+          checkSpatialIndex(saved.savedSchema, saved.savedTable);
         }
       }
     }
@@ -502,24 +541,11 @@
           console.error('Error:', error);
         });
 
-      var spatialIndexUrl = '/admin/database/spatial_index?database_id=' + encodeURIComponent(dbId) +
-                '&schema=' + encodeURIComponent(schemaValue) +
-                '&table=' + encodeURIComponent(tableValue) +
-                '&geometry=' + encodeURIComponent(geomValue);
-
-      fetch(spatialIndexUrl)
-        .then(response => {
-          if (!response.ok) {
-            throw new Error('Error al verificar el índice espacial');
-          }
-          return response.text();
-        })
-        .then(html => {
-          document.getElementById('spatial-index-warning').innerHTML = html;
-        })
-        .catch(error => {
-          console.error('Error:', error);
-        });
+      // Without a table there is nothing to check: htmx also loads the fields
+      // shortly after the page opens, whether or not a table is selected.
+      if (tableValue) {
+        checkSpatialIndex(schemaValue, tableValue);
+      }
     }
   });
 </script>

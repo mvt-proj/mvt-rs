@@ -4,8 +4,8 @@ use salvo::prelude::*;
 
 use crate::{
     db::metadata::{
-        Field, Schema, SpatialIndex, Srid, Table, query_fields, query_has_spatial_index,
-        query_schemas, query_srid, query_tables, suggested_spatial_index_sql,
+        Field, GeometryIndexStatus, Schema, Srid, Table, query_fields, query_schemas,
+        query_spatial_index_status, query_srid, query_tables, suggested_spatial_index_sql,
     },
     error::{AppError, AppResult},
     html::utils::{BaseTemplateData, make_base},
@@ -40,9 +40,9 @@ struct SRIDTemplate<'a> {
 
 #[derive(Template)]
 #[template(path = "admin/database/spatial_index.html")]
-struct SpatialIndexTemplate<'a> {
+struct SpatialIndexTemplate {
     base: BaseTemplateData,
-    spatial_index: &'a SpatialIndex,
+    status: GeometryIndexStatus,
     suggested_sql: String,
 }
 
@@ -172,15 +172,64 @@ pub async fn spatial_index(
         .ok_or(AppError::RequestParamError("geometry".to_string()))?;
 
     let suggested_sql = suggested_spatial_index_sql(&schema, &table, &geometry);
-    let rv = query_has_spatial_index(&db_id, schema, table, geometry).await?;
+    let status = query_spatial_index_status(&db_id, schema, table, geometry).await?;
 
     let (base, _) = make_base(depot).await;
     let template = SpatialIndexTemplate {
         base,
-        spatial_index: &rv,
+        status,
         suggested_sql,
     };
     let html_render = template.render()?;
     res.render(Text::Html(html_render));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::I18n;
+
+    const LOCALES: [&str; 6] = ["en-US", "es-AR", "es-ES", "fr-FR", "it-IT", "pt-BR"];
+
+    fn render(lang: &str, status: GeometryIndexStatus) -> String {
+        SpatialIndexTemplate {
+            base: BaseTemplateData {
+                is_auth: true,
+                is_admin: true,
+                translate: I18n::new().get_all_translations(lang),
+                version: "0.0.0-test",
+            },
+            status,
+            suggested_sql: "CREATE INDEX suggested".to_string(),
+        }
+        .render()
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_missing_index_suggests_creating_one() {
+        for lang in LOCALES {
+            assert!(render(lang, GeometryIndexStatus::Missing).contains("CREATE INDEX suggested"));
+            for status in [
+                GeometryIndexStatus::Indexed,
+                GeometryIndexStatus::Unverifiable,
+                GeometryIndexStatus::NotFound,
+            ] {
+                assert!(!render(lang, status).contains("CREATE INDEX"));
+            }
+        }
+    }
+
+    #[test]
+    fn every_status_but_indexed_shows_its_own_notice() {
+        for lang in LOCALES {
+            assert_eq!(render(lang, GeometryIndexStatus::Indexed).trim(), "");
+            let unverifiable = render(lang, GeometryIndexStatus::Unverifiable);
+            let not_found = render(lang, GeometryIndexStatus::NotFound);
+            assert!(unverifiable.contains("is-warning"));
+            assert!(not_found.contains("is-warning"));
+            assert_ne!(unverifiable, not_found);
+        }
+    }
 }

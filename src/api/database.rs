@@ -1,8 +1,8 @@
 use salvo::prelude::*;
 
 use crate::db::metadata::{
-    Field, Schema, SpatialIndex, Srid, Table, query_fields, query_has_spatial_index, query_schemas,
-    query_srid, query_tables,
+    Field, Schema, SpatialIndex, Srid, Table, query_fields, query_schemas,
+    query_spatial_index_status, query_srid, query_tables,
 };
 use crate::error::AppResult;
 
@@ -53,6 +53,8 @@ pub async fn spatial_index(req: &mut Request) -> AppResult<Json<SpatialIndex>> {
     let table = req.param::<String>("table").unwrap_or_default();
     let geometry = req.param::<String>("geometry").unwrap_or_default();
     Ok(Json(
-        query_has_spatial_index(&db_id, schema, table, geometry).await?,
+        query_spatial_index_status(&db_id, schema, table, geometry)
+            .await?
+            .into(),
     ))
 }

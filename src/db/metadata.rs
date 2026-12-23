@@ -46,10 +46,21 @@ pub struct Extent {
     pub ymax: f64,
 }
 
-#[derive(FromRow, Serialize, Debug)]
+/// JSON shape of the spatial index endpoint. `is_view` is also true for foreign
+/// tables, the other relations whose index can't be verified.
+#[derive(Serialize, Debug)]
 pub struct SpatialIndex {
     pub has_index: bool,
     pub is_view: bool,
+}
+
+impl From<GeometryIndexStatus> for SpatialIndex {
+    fn from(status: GeometryIndexStatus) -> Self {
+        Self {
+            has_index: status == GeometryIndexStatus::Indexed,
+            is_view: status == GeometryIndexStatus::Unverifiable,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,57 +482,27 @@ pub async fn estimate_distinct_count(
     )))
 }
 
-/// Checks whether `geometry` on `schema.table` is covered by a spatial index
-/// (GiST, SP-GiST or BRIN). Advisory only: if the relation can't be found in
-/// the catalog, defaults to `has_index: true` so a lookup edge case doesn't
-/// surface a misleading warning.
-pub async fn query_has_spatial_index(
+/// Spatial index status (GiST, SP-GiST or BRIN) of a single geometry column.
+pub async fn query_spatial_index_status(
     database_id: &str,
     schema: String,
     table: String,
     geometry: String,
-) -> AppResult<SpatialIndex> {
+) -> AppResult<GeometryIndexStatus> {
     let pg_pool: PgPool = get_db_registry()
         .get_pool(database_id)
         .ok_or(AppError::DatabaseError("DB not found".to_string()))?
         .clone();
 
-    let sql = r#"
-        SELECT
-            (c.relkind = 'v') AS is_view,
-            EXISTS (
-                SELECT 1
-                FROM pg_index i
-                JOIN pg_class ic ON ic.oid = i.indexrelid
-                JOIN pg_am am ON am.oid = ic.relam
-                JOIN pg_attribute a
-                    ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-                WHERE i.indrelid = c.oid
-                  AND a.attname = $3
-                  AND am.amname IN ('gist', 'spgist', 'brin')
-            ) AS has_index
-        FROM pg_class c
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = $1
-          AND c.relname = $2
-    "#;
-
-    let data: Option<SpatialIndex> = sqlx::query_as::<_, SpatialIndex>(sql)
-        .bind(schema)
-        .bind(table)
-        .bind(geometry)
-        .fetch_optional(&pg_pool)
-        .await?;
-
-    Ok(data.unwrap_or(SpatialIndex {
-        has_index: true,
-        is_view: false,
-    }))
+    let statuses = query_spatial_index_statuses(&pg_pool, &[(schema, table, geometry)]).await?;
+    Ok(statuses
+        .first()
+        .copied()
+        .unwrap_or(GeometryIndexStatus::NotFound))
 }
 
 /// Spatial index status of many `(schema, table, geometry)` columns in a single
-/// query, in the order given. Unlike `query_has_spatial_index`, a missing
-/// relation is reported as such instead of being assumed indexed.
+/// query, in the order given.
 pub async fn query_spatial_index_statuses(
     pool: &PgPool,
     targets: &[(String, String, String)],
@@ -711,6 +692,19 @@ mod tests {
     fn null_or_value_maps_none_to_json_null() {
         assert_eq!(null_or_value::<i64>(None), serde_json::Value::Null);
         assert_eq!(null_or_value(Some(5i64)), serde_json::json!(5));
+    }
+
+    #[test]
+    fn spatial_index_json_keeps_its_fields_for_every_status() {
+        let json = |status| serde_json::to_value(SpatialIndex::from(status)).unwrap();
+        let expected = |has_index: bool, is_view: bool| serde_json::json!({"has_index": has_index, "is_view": is_view});
+        assert_eq!(json(GeometryIndexStatus::Indexed), expected(true, false));
+        assert_eq!(json(GeometryIndexStatus::Missing), expected(false, false));
+        assert_eq!(
+            json(GeometryIndexStatus::Unverifiable),
+            expected(false, true)
+        );
+        assert_eq!(json(GeometryIndexStatus::NotFound), expected(false, false));
     }
 
     #[test]
