@@ -1,4 +1,4 @@
-use super::builder::SqlQueryBuilder;
+use super::builder::{SqlQueryBuilder, and_clauses};
 use super::parser::parse_query_params;
 use super::types::{FilterCondition, LogicalOp, Operator};
 use std::collections::HashMap;
@@ -63,7 +63,7 @@ fn test_build_where_clause_only_and() {
         },
     ];
     let (clause, bindings) = build_where_clause(&filters, 1);
-    assert_eq!(clause, "date >= $1 AND date <= $2");
+    assert_eq!(clause, r#""date" >= $1 AND "date" <= $2"#);
     assert_eq!(
         bindings,
         vec!["2017-01-01".to_string(), "2017-04-05".to_string()]
@@ -101,7 +101,7 @@ fn test_build_where_clause_and_or_not() {
     let (clause, bindings) = build_where_clause(&filters, 1);
     assert_eq!(
         clause,
-        "date >= $1 AND status = $2 AND (hour < $3) AND NOT (status = $4)"
+        r#""date" >= $1 AND "status" = $2 AND ("hour" < $3) AND NOT ("status" = $4)"#
     );
     assert_eq!(
         bindings,
@@ -131,7 +131,7 @@ fn test_build_where_clause_only_or() {
         },
     ];
     let (clause, bindings) = build_where_clause(&filters, 1);
-    assert_eq!(clause, "(hour < $1 OR minute > $2)");
+    assert_eq!(clause, r#"("hour" < $1 OR "minute" > $2)"#);
     assert_eq!(bindings, vec!["18".to_string(), "30".to_string()]);
 }
 
@@ -152,7 +152,7 @@ fn test_build_where_clause_only_not() {
         },
     ];
     let (clause, bindings) = build_where_clause(&filters, 1);
-    assert_eq!(clause, "NOT (status = $1) AND NOT (hour > $2)");
+    assert_eq!(clause, r#"NOT ("status" = $1) AND NOT ("hour" > $2)"#);
     assert_eq!(bindings, vec!["inactive".to_string(), "18".to_string()]);
 }
 
@@ -216,7 +216,10 @@ fn test_build_where_clause_string_and_float() {
     ];
 
     let (clause, bindings) = build_where_clause(&filters, 1);
-    assert_eq!(clause, "name = $1 AND score > $2 AND (description <> $3)");
+    assert_eq!(
+        clause,
+        r#""name" = $1 AND "score" > $2 AND ("description" <> $3)"#
+    );
     assert_eq!(
         bindings,
         vec!["John".to_string(), "3.5".to_string(), "bad".to_string()]
@@ -268,8 +271,8 @@ fn test_build_where_clause_with_in_operator() {
 
     let (clause, bindings) = build_where_clause(&filters, 1);
 
-    assert!(clause.contains("id IN ($1::int, $2::int, $3::int)"));
-    assert!(clause.contains("name = $4"));
+    assert!(clause.contains(r#""id" IN ($1::int, $2::int, $3::int)"#));
+    assert!(clause.contains(r#""name" = $4"#));
 
     assert_eq!(bindings[0], "6");
     assert_eq!(bindings[1], "9");
@@ -296,7 +299,10 @@ fn test_build_where_clause_like_and_in() {
 
     let (clause, bindings) = build_where_clause(&filters, 1);
 
-    assert_eq!(clause, "name LIKE $1 AND id IN ($2::int, $3::int, $4::int)");
+    assert_eq!(
+        clause,
+        r#""name" LIKE $1 AND "id" IN ($2::int, $3::int, $4::int)"#
+    );
 
     assert_eq!(
         bindings,
@@ -330,7 +336,7 @@ fn test_build_where_clause_ilike_and_in() {
 
     assert_eq!(
         clause,
-        "name ILIKE $1 AND id IN ($2::int, $3::int, $4::int)"
+        r#""name" ILIKE $1 AND "id" IN ($2::int, $3::int, $4::int)"#
     );
     assert_eq!(
         bindings,
@@ -381,7 +387,7 @@ fn test_build_where_clause_complex() {
     let (clause, bindings) = build_where_clause(&filters, 1);
     assert_eq!(
         clause,
-        "name = $1 AND age > $2 AND (status = $3 OR score < $4) AND NOT (status = $5)"
+        r#""name" = $1 AND "age" > $2 AND ("status" = $3 OR "score" < $4) AND NOT ("status" = $5)"#
     );
     assert_eq!(
         bindings,
@@ -411,11 +417,66 @@ fn test_build_where_clause_or_conditions() {
 
     let (clause, bindings) = build_where_clause(&filters, 1);
 
-    assert!(clause.contains("vur_dolar >= $"));
-    assert!(clause.contains("vur_pesos >= $"));
+    assert!(clause.contains(r#""vur_dolar" >= $"#));
+    assert!(clause.contains(r#""vur_pesos" >= $"#));
 
     assert!(bindings.contains(&"600".to_string()));
     assert!(bindings.contains(&"700000".to_string()));
+}
+
+fn clause_for_key(key: &str) -> String {
+    let query = HashMap::from([(key.to_string(), "1".to_string())]);
+    build_where_clause(&parse_query_params(&query), 9).0
+}
+
+// The key of a query param is as untrusted as its value: whatever it holds
+// must reach Postgres as one column name, never as SQL.
+#[test]
+fn param_name_cannot_inject_an_or_condition() {
+    assert_eq!(clause_for_key("id > 0 OR id"), r#""id > 0 or id" = $9"#);
+}
+
+#[test]
+fn param_name_cannot_inject_a_subquery_through_in() {
+    assert_eq!(
+        clause_for_key("(SELECT 1)__in"),
+        r#""(select 1)" IN ($9::int)"#
+    );
+}
+
+#[test]
+fn param_name_cannot_break_out_of_the_quoted_identifier() {
+    assert_eq!(
+        clause_for_key(r#"id" > 0 OR "id"#),
+        r#""id"" > 0 or ""id" = $9"#
+    );
+    assert_eq!(
+        clause_for_key(r#""id" > 0 OR "id""#),
+        r#""id"" > 0 OR ""id" = $9"#
+    );
+}
+
+// Same rule Postgres applied while the name went in unquoted, so existing
+// URLs keep resolving to the same column.
+#[test]
+fn unquoted_param_name_folds_to_lowercase_and_quoted_one_is_exact() {
+    assert_eq!(clause_for_key("Name"), r#""name" = $9"#);
+    assert_eq!(clause_for_key(r#""Name""#), r#""Name" = $9"#);
+}
+
+#[test]
+fn and_clauses_keeps_an_or_inside_its_own_clause() {
+    assert_eq!(
+        and_clauses(&["id = $9", "kind = 'a' OR kind = 'b'"]),
+        "(id = $9) AND (kind = 'a' OR kind = 'b')"
+    );
+    assert_eq!(and_clauses(&["a = 1 OR b = 2"]), "(a = 1 OR b = 2)");
+}
+
+#[test]
+fn and_clauses_skips_blank_clauses() {
+    assert_eq!(and_clauses(&["", "  ", "a = 1"]), "(a = 1)");
+    assert_eq!(and_clauses(&["", "  "]), "");
 }
 
 // SQL injection validation tests

@@ -5,7 +5,7 @@ use salvo::session::Session;
 use crate::error::{AppError, AppResult};
 use crate::{get_auth, get_jwt_secret};
 
-use super::models::{AuthorizeState, ChangePassword, JwtClaims, Login};
+use super::models::{AuthorizeState, ChangePassword, JwtClaims, Login, User};
 
 #[handler]
 pub async fn validate_token(depot: &mut Depot, res: &mut Response) {
@@ -33,20 +33,25 @@ pub async fn validate_token(depot: &mut Depot, res: &mut Response) {
     }
 }
 
+/// Whether the session belongs to a user that still exists and satisfies
+/// `predicate`. Anything else (no session, a user deleted while their session
+/// was alive) is `false`, so the guards built on it deny by default.
+async fn session_user_matches(depot: &mut Depot, predicate: impl Fn(&User) -> bool) -> bool {
+    let Some(user_id) = depot
+        .session_mut()
+        .and_then(|session| session.get::<String>("userid"))
+    else {
+        return false;
+    };
+    let auth = get_auth().await.read().await;
+    auth.get_user_by_id(&user_id).is_some_and(predicate)
+}
+
 #[handler]
 pub async fn require_user_admin(res: &mut Response, depot: &mut Depot) -> AppResult<()> {
-    if let Some(session) = depot.session_mut()
-        && let Some(userid) = session.get::<String>("userid")
-    {
-        let auth = get_auth().await.read().await;
-        if let Some(user) = auth.get_user_by_id(&userid)
-            && !user.is_admin()
-        {
-            res.render(Redirect::other("/admin"));
-            return Ok(());
-        }
+    if !session_user_matches(depot, User::is_admin).await {
+        res.render(Redirect::other("/admin"));
     }
-
     Ok(())
 }
 
@@ -65,18 +70,9 @@ pub async fn require_api_admin(depot: &mut Depot) -> AppResult<()> {
 
 #[handler]
 pub async fn require_user_metadata_admin(res: &mut Response, depot: &mut Depot) -> AppResult<()> {
-    if let Some(session) = depot.session_mut()
-        && let Some(userid) = session.get::<String>("userid")
-    {
-        let auth = get_auth().await.read().await;
-        if let Some(user) = auth.get_user_by_id(&userid)
-            && !user.is_metadata_admin()
-        {
-            res.render(Redirect::other("/admin"));
-            return Ok(());
-        }
+    if !session_user_matches(depot, User::is_metadata_admin).await {
+        res.render(Redirect::other("/admin"));
     }
-
     Ok(())
 }
 
@@ -135,14 +131,9 @@ pub async fn logout(depot: &mut Depot, res: &mut Response) -> AppResult<()> {
 
 #[handler]
 pub async fn session_auth_handler(res: &mut Response, depot: &mut Depot) -> AppResult<()> {
-    if let Some(session) = depot.session_mut() {
-        if let Some(_userid) = session.get::<String>("userid") {
-        } else {
-            res.render(Redirect::other("/login"));
-            return Ok(());
-        }
+    if !session_user_matches(depot, |_| true).await {
+        res.render(Redirect::other("/login"));
     }
-
     Ok(())
 }
 
@@ -321,14 +312,94 @@ mod tests {
         assert_eq!(res.status_code.unwrap(), StatusCode::FORBIDDEN);
     }
 
-    // `require_user_metadata_admin` mirrors `require_user_admin`: both read
-    // the session then consult the process-global `get_auth()` singleton,
-    // which is never initialized in this test binary (only `main.rs` calls
-    // `AUTH.set(...)` once at startup) — same reason `require_user_admin`
-    // itself has no direct TestClient coverage above. The group-membership
-    // logic the hoop delegates to IS covered directly and exhaustively via
-    // `User::is_metadata_admin()`, mirroring the existing `is_admin()` unit
-    // coverage pattern on the same struct.
+    /// Status and `Location` a guard answers with for a session of `user_id`.
+    async fn guard_outcome(
+        user_id: Option<&'static str>,
+        guard: impl Handler,
+    ) -> (StatusCode, Option<String>) {
+        #[handler]
+        async fn ok(res: &mut Response) {
+            res.render("ok");
+        }
+
+        let service = crate::auth::test_support::service_with_session(
+            user_id,
+            Router::new().hoop(guard).get(ok),
+        );
+        let res = TestClient::get("http://127.0.0.1:5800/")
+            .send(&service)
+            .await;
+        let location = res
+            .headers()
+            .get("location")
+            .map(|v| v.to_str().unwrap().to_string());
+        (res.status_code.unwrap(), location)
+    }
+
+    fn redirect_to(path: &str) -> (StatusCode, Option<String>) {
+        (StatusCode::SEE_OTHER, Some(path.to_string()))
+    }
+
+    #[tokio::test]
+    async fn require_user_admin_lets_only_admins_through() {
+        assert_eq!(
+            guard_outcome(Some("admin"), require_user_admin).await,
+            (StatusCode::OK, None)
+        );
+        assert_eq!(
+            guard_outcome(Some("viewer"), require_user_admin).await,
+            redirect_to("/admin")
+        );
+    }
+
+    #[tokio::test]
+    async fn require_user_admin_rejects_a_deleted_user_with_a_live_session() {
+        assert_eq!(
+            guard_outcome(Some("deleted"), require_user_admin).await,
+            redirect_to("/admin")
+        );
+    }
+
+    #[tokio::test]
+    async fn require_user_admin_rejects_an_anonymous_session() {
+        assert_eq!(
+            guard_outcome(None, require_user_admin).await,
+            redirect_to("/admin")
+        );
+    }
+
+    #[tokio::test]
+    async fn require_user_metadata_admin_accepts_metadata_admins() {
+        assert_eq!(
+            guard_outcome(Some("metadata"), require_user_metadata_admin).await,
+            (StatusCode::OK, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn require_user_metadata_admin_rejects_a_deleted_user_with_a_live_session() {
+        assert_eq!(
+            guard_outcome(Some("deleted"), require_user_metadata_admin).await,
+            redirect_to("/admin")
+        );
+    }
+
+    #[tokio::test]
+    async fn session_auth_handler_accepts_existing_users() {
+        assert_eq!(
+            guard_outcome(Some("viewer"), session_auth_handler).await,
+            (StatusCode::OK, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn session_auth_handler_sends_a_deleted_user_to_login() {
+        assert_eq!(
+            guard_outcome(Some("deleted"), session_auth_handler).await,
+            redirect_to("/login")
+        );
+    }
+
     #[test]
     fn is_metadata_admin_true_for_admin_group() {
         let user = crate::auth::models::User {

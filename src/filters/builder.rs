@@ -1,6 +1,30 @@
 // builder.rs
 use crate::filters::types::{FilterCondition, LogicalOp, Operator};
 
+/// Joins independent `WHERE` fragments with `AND`, skipping blank ones. Each
+/// fragment is parenthesized: a bare `a OR b` would otherwise take over the
+/// whole `WHERE`, bypassing the other fragments and the spatial index.
+pub fn and_clauses(clauses: &[&str]) -> String {
+    clauses
+        .iter()
+        .map(|clause| clause.trim())
+        .filter(|clause| !clause.is_empty())
+        .map(|clause| format!("({clause})"))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+/// Turns a request-supplied column name into a quoted identifier, so it can
+/// never be read as SQL. Follows Postgres' own rule: a bare name folds to
+/// lowercase, one already wrapped in double quotes is taken verbatim.
+fn column_identifier(field: &str) -> String {
+    let name = match field.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
+        Some(exact) => exact.to_string(),
+        None => field.to_ascii_lowercase(),
+    };
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 pub struct SqlQueryBuilder {
     param_index: usize,
     bindings: Vec<String>,
@@ -59,6 +83,7 @@ impl SqlQueryBuilder {
     }
 
     fn create_condition(&mut self, filter: &FilterCondition) -> String {
+        let column = column_identifier(&filter.field);
         match filter.operator {
             Operator::In => {
                 let values: Vec<&str> = filter
@@ -89,12 +114,11 @@ impl SqlQueryBuilder {
                     self.param_index += 1;
                 }
 
-                format!("{} IN ({})", filter.field, placeholders.join(", "))
+                format!("{column} IN ({})", placeholders.join(", "))
             }
             _ => {
                 let sql = format!(
-                    "{} {} ${}",
-                    filter.field,
+                    "{column} {} ${}",
                     filter.operator.as_sql(),
                     self.param_index
                 );

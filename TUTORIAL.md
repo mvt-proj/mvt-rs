@@ -799,7 +799,7 @@ WHERE (vur_foo >= $1 OR vur_bar >= $2)
 
 ### Admin-defined `filter` (static filter)
 
-In the layer configuration panel, administrators can define a **fixed SQL filter** in the `filter` field. This filter is applied **before** any dynamic query parameters.
+In the layer configuration panel, administrators can define a **fixed SQL filter** in the `filter` field. This filter always applies: dynamic query parameters can narrow its result, never widen it.
 
 For example, if the admin defined:
 
@@ -816,7 +816,7 @@ and the user sends:
 the final SQL will be:
 
 ```sql
-WHERE status = 'public' AND (category = $1)
+WHERE (("category" = $1)) AND (status = 'public')
 ```
 
 ---

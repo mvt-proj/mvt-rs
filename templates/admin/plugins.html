@@ -41,13 +41,15 @@
         </div>
       </div>
       <div class="flex items-center gap-3 shrink-0">
-        <a
-          href="/admin/plugins/toggle/{{ plugin.key }}"
+        <form method="post" action="/admin/plugins/toggle/{{ plugin.key }}" data-toast="updated">
+        <button
+          type="submit"
           title="{% if plugin.enabled %}{{ base.translate["plugin-disable"] }}{% else %}{{ base.translate["plugin-enable"] }}{% endif %}"
           class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors {% if plugin.enabled %}bg-emerald-500{% else %}bg-zinc-300 dark:bg-zinc-600{% endif %}"
         >
           <span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform {% if plugin.enabled %}translate-x-6{% else %}translate-x-1{% endif %}"></span>
-        </a>
+        </button>
+        </form>
         <button
           class="button__outline text-sm"
           onclick="toggleCode('code-{{ loop.index }}')"

@@ -5,6 +5,8 @@ use std::sync::RwLock;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::filters::and_clauses;
+
 /// Parsed `-- @key value` annotations from the top of a Lua plugin file.
 #[derive(Debug, Clone, Default)]
 pub struct PluginDoc {
@@ -238,22 +240,15 @@ impl LuaPluginRegistry {
             return None;
         }
 
-        let mut clauses: Vec<String> = Vec::new();
-        if let Some(s) = cat_result
-            && !s.is_empty()
-        {
-            clauses.push(s);
-        }
-        if let Some(s) = layer_result
-            && !s.is_empty()
-        {
-            clauses.push(s);
-        }
+        let clauses: Vec<String> = [cat_result, layer_result]
+            .into_iter()
+            .flatten()
+            .filter(|clause| !clause.is_empty())
+            .collect();
 
-        Some(if clauses.is_empty() {
-            String::new()
-        } else {
-            clauses.join(" AND ")
+        Some(match clauses.as_slice() {
+            [single] => single.clone(),
+            many => and_clauses(&many.iter().map(String::as_str).collect::<Vec<_>>()),
         })
     }
 
@@ -484,7 +479,7 @@ mod tests {
             .await;
         assert_eq!(
             result,
-            Some("active = true AND type = 'primary'".to_string())
+            Some("(active = true) AND (type = 'primary')".to_string())
         );
     }
 

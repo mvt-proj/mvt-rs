@@ -799,7 +799,7 @@ WHERE (vur_foo >= $1 OR vur_bar >= $2)
 
 ### `filter` definido por el administrador (filtro estático)
 
-En el panel de configuración de la capa, los administradores pueden definir un **filtro SQL fijo** en el campo `filter`. Este filtro se aplica **antes** que cualquier parámetro de consulta dinámico.
+En el panel de configuración de la capa, los administradores pueden definir un **filtro SQL fijo** en el campo `filter`. Este filtro se aplica siempre: los parámetros de consulta dinámicos pueden acotar su resultado, nunca ampliarlo.
 
 Por ejemplo, si el administrador definió:
 
@@ -816,7 +816,7 @@ y el usuario envía:
 el SQL final será:
 
 ```sql
-WHERE status = 'public' AND (category = $1)
+WHERE (("category" = $1)) AND (status = 'public')
 ```
 
 ---

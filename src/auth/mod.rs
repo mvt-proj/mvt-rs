@@ -4,6 +4,8 @@ pub mod models;
 pub mod utils;
 
 #[cfg(test)]
+pub mod test_support;
+#[cfg(test)]
 mod tests;
 
 pub use handlers::{

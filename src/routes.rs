@@ -141,7 +141,7 @@ fn build_admin_users_routes() -> Router {
         .push(Router::with_path("create").post(html::admin::users::create_user))
         .push(Router::with_path("edit/{id}").get(html::admin::users::edit_user_page))
         .push(Router::with_path("update").post(html::admin::users::update_user))
-        .push(Router::with_path("delete/{id}").get(html::admin::users::delete_user))
+        .push(Router::with_path("delete/{id}").post(html::admin::users::delete_user))
 }
 
 fn build_admin_categories_routes() -> Router {
@@ -152,7 +152,7 @@ fn build_admin_categories_routes() -> Router {
         .push(Router::with_path("create").post(html::admin::categories::create_category))
         .push(Router::with_path("edit/{id}").get(html::admin::categories::edit_category_page))
         .push(Router::with_path("update").post(html::admin::categories::update_category))
-        .push(Router::with_path("delete/{id}").get(html::admin::categories::delete_category))
+        .push(Router::with_path("delete/{id}").post(html::admin::categories::delete_category))
 }
 
 // QML/SLD files (categorized/graduated renderers, label-heavy styles) routinely
@@ -171,7 +171,7 @@ fn build_admin_styles_routes() -> Router {
         .push(Router::with_path("edit/{id}").get(html::admin::styles::edit_style_page))
         .push(Router::with_path("clone/{id}").get(html::admin::styles::clone_style_page))
         .push(Router::with_path("update").post(html::admin::styles::update_style))
-        .push(Router::with_path("delete/{id}").get(html::admin::styles::delete_style))
+        .push(Router::with_path("delete/{id}").post(html::admin::styles::delete_style))
         .push(
             Router::with_path("convert-qml")
                 .hoop(salvo::http::request::SecureMaxSize::new(
@@ -196,7 +196,7 @@ fn build_admin_groups_routes() -> Router {
         .push(Router::with_path("create").post(html::admin::groups::create_group))
         .push(Router::with_path("edit/{id}").get(html::admin::groups::edit_group_page))
         .push(Router::with_path("update").post(html::admin::groups::update_group))
-        .push(Router::with_path("delete/{id}").get(html::admin::groups::delete_group))
+        .push(Router::with_path("delete/{id}").post(html::admin::groups::delete_group))
 }
 
 /// Metadata is keyed by `layer_id` (1:1 with a `Layer`, design decision #1),
@@ -214,7 +214,7 @@ fn build_admin_metadata_routes() -> Router {
         .push(Router::with_path("create").post(html::admin::metadata::create_metadata))
         .push(Router::with_path("edit/{layer_id}").get(html::admin::metadata::edit_metadata_page))
         .push(Router::with_path("update").post(html::admin::metadata::update_metadata))
-        .push(Router::with_path("delete/{layer_id}").get(html::admin::metadata::delete_metadata))
+        .push(Router::with_path("delete/{layer_id}").post(html::admin::metadata::delete_metadata))
 }
 
 fn build_admin_catalog_routes() -> Router {
@@ -226,20 +226,21 @@ fn build_admin_catalog_routes() -> Router {
         .push(Router::with_path("layers/create").post(html::admin::catalog::create_layer))
         .push(Router::with_path("layers/edit/{id}").get(html::admin::catalog::edit_layer_page))
         .push(Router::with_path("layers/clone/{id}").get(html::admin::catalog::clone_layer_page))
-        .push(Router::with_path("layers/delete/{id}").get(html::admin::catalog::delete_layer))
+        .push(Router::with_path("layers/delete/{id}").post(html::admin::catalog::delete_layer))
         .push(Router::with_path("layers/update").post(html::admin::catalog::update_layer))
         .push(
             Router::with_path("layers/swichpublished/{id}")
-                .get(html::admin::catalog::swich_published),
+                .post(html::admin::catalog::swich_published),
         )
         .push(
             Router::with_path("layers/delete_cache/{id}")
-                .get(html::admin::catalog::delete_layer_cache),
+                .post(html::admin::catalog::delete_layer_cache),
         )
 }
 
 fn build_admin_database_routes() -> Router {
     Router::with_path("database")
+        .hoop(auth::require_user_admin)
         .push(Router::with_path("schemas").get(html::admin::database::schemas))
         .push(Router::with_path("tables").get(html::admin::database::tables))
         .push(Router::with_path("fields").get(html::admin::database::fields))
@@ -256,6 +257,7 @@ fn build_admin_system_routes() -> Router {
 
 fn build_admin_monitor_routes() -> Router {
     Router::with_path("monitor")
+        .hoop(auth::require_user_admin)
         .push(Router::with_path("dashboard").get(monitor::handlers::dashboard))
         .push(Router::with_path("ssemetrics").get(monitor::handlers::sse_metrics))
 }
@@ -275,8 +277,9 @@ fn build_admin_routes() -> Router {
         .push(build_admin_monitor_routes())
         .push(
             Router::with_path("plugins")
+                .hoop(auth::require_user_admin)
                 .get(html::admin::plugins::index)
-                .push(Router::with_path("toggle/{key}").get(html::admin::plugins::toggle)),
+                .push(Router::with_path("toggle/{key}").post(html::admin::plugins::toggle)),
         )
 }
 
@@ -650,6 +653,70 @@ mod tests {
             assert_eq!(
                 param["in"], "query",
                 "parameter '{name}' must be declared `in: query`, got {param}"
+            );
+        }
+    }
+
+    async fn admin_request(
+        user_id: &'static str,
+        method: salvo::http::Method,
+        path: &str,
+    ) -> (StatusCode, Option<String>) {
+        let service = auth::test_support::service_with_session(Some(user_id), build_admin_routes());
+        let url = format!("http://127.0.0.1:5800{path}");
+        let res = salvo::test::RequestBuilder::new(url, method)
+            .send(&service)
+            .await;
+        let location = res
+            .headers()
+            .get("location")
+            .map(|v| v.to_str().unwrap().to_string());
+        (res.status_code.unwrap(), location)
+    }
+
+    #[tokio::test]
+    async fn plugins_database_and_monitor_sections_are_admin_only() {
+        for path in [
+            "/admin/plugins",
+            "/admin/database/schemas",
+            "/admin/monitor/dashboard",
+            "/admin/monitor/ssemetrics",
+        ] {
+            assert_eq!(
+                admin_request("viewer", salvo::http::Method::GET, path).await,
+                (StatusCode::SEE_OTHER, Some("/admin".to_string())),
+                "{path}"
+            );
+        }
+    }
+
+    // `SameSite=Lax` session cookies travel on cross-site GET navigations
+    // but not on cross-site POSTs, so state changes must never answer GET.
+    #[tokio::test]
+    async fn state_changing_admin_routes_answer_post_and_not_get() {
+        for path in [
+            "/admin/users/delete/x",
+            "/admin/categories/delete/x",
+            "/admin/styles/delete/x",
+            "/admin/groups/delete/x",
+            "/admin/metadata/delete/x",
+            "/admin/catalog/layers/delete/x",
+            "/admin/catalog/layers/swichpublished/x",
+            "/admin/catalog/layers/delete_cache/x",
+            "/admin/plugins/toggle/x",
+        ] {
+            assert_eq!(
+                admin_request("viewer", salvo::http::Method::GET, path)
+                    .await
+                    .0,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "GET {path}"
+            );
+            // Reaching the guard proves the POST route exists.
+            assert_eq!(
+                admin_request("viewer", salvo::http::Method::POST, path).await,
+                (StatusCode::SEE_OTHER, Some("/admin".to_string())),
+                "POST {path}"
             );
         }
     }

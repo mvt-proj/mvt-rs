@@ -17,9 +17,11 @@
       <p id="modal-delete-message" class="text-zinc-600 dark:text-zinc-300 mb-6"></p>
       <div class="flex justify-end gap-3">
         <button class="button__outline" onclick="closeDeleteModal()">{{ base.translate["cancel"] }}</button>
-        <a id="modal-delete-href" href="#" class="button danger">
-          <i class="fas fa-trash mr-2"></i>{{ base.translate["delete"] }}
-        </a>
+        <form id="modal-delete-form" method="post" data-toast="deleted">
+          <button type="submit" class="button danger">
+            <i class="fas fa-trash mr-2"></i>{{ base.translate["delete"] }}
+          </button>
+        </form>
       </div>
     </div>
   </div>
@@ -27,9 +29,11 @@
 
 <script>
 (function () {
-  window.openDeleteModal = function (url, message) {
+  window.openDeleteModal = function (url, message, toast) {
     document.getElementById('modal-delete-message').textContent = message;
-    document.getElementById('modal-delete-href').href = url;
+    var form = document.getElementById('modal-delete-form');
+    form.action = url;
+    form.dataset.toast = toast || 'deleted';
     document.getElementById('modal-delete-confirm').classList.add('is-active');
   };
 
@@ -109,11 +113,19 @@
   // Confirms a save/apply/delete: any POST form navigates normally (no
   // fetch/htmx involved), so the confirmation has to survive that reload —
   // stash it in sessionStorage before navigating, consume it on next load.
+  // A form whose action isn't a save picks its message with data-toast.
+  var TOAST_MESSAGES = {
+    saved: '{{ base.translate["toast-saved"] }}',
+    deleted: '{{ base.translate["toast-deleted"] }}',
+    updated: '{{ base.translate["toast-updated"] }}',
+    'cache-cleared': '{{ base.translate["toast-cache-cleared"] }}'
+  };
+
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (form.tagName === 'FORM' && form.method && form.method.toLowerCase() === 'post') {
       try {
-        sessionStorage.setItem('mvt-toast-pending', '1');
+        sessionStorage.setItem('mvt-toast-pending', form.dataset.toast || 'saved');
       } catch (err) {}
     }
   });
@@ -128,7 +140,7 @@
     try {
       sessionStorage.removeItem('mvt-toast-pending');
     } catch (err) {}
-    window.showToast('{{ base.translate["toast-saved"] }}', 'success');
+    window.showToast(TOAST_MESSAGES[pendingToast] || TOAST_MESSAGES.saved, 'success');
   }
 
   // Required-field validation: the browser already shows a bubble on the

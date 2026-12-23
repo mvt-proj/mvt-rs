@@ -72,9 +72,9 @@
                   <li>
                     <a
                       class="flex w-full items-center px-3 py-2 gap-2 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 transition-colors"
-                      href="/admin/users/delete/{{ user.id }}"
+                      href="#" data-delete-url="/admin/users/delete/{{ user.id }}"
                       role="menuitem"
-                      onclick="event.preventDefault(); openDeleteModal(this.href, '{{ base.translate["confirm-delete-user"] }}'); closeDropdown('{{ user.id }}');"
+                      onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, '{{ base.translate["confirm-delete-user"] }}'); closeDropdown('{{ user.id }}');"
                     >
                       <i class="fas fa-trash w-4 text-center"></i>
                       <span>{{ base.translate["delete"] }}</span>

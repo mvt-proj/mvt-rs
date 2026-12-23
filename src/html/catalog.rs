@@ -240,4 +240,21 @@ mod tests {
         assert!(render(true).contains("/admin/catalog/layers/clone/layer-1"));
         assert!(!render(false).contains("/layers/clone/"));
     }
+
+    #[test]
+    fn admin_dropdown_toggles_published_with_a_post_form() {
+        let html = CatalogTableTemplate {
+            layers: &vec![test_layer("layer-1", true)],
+            is_admin_context: true,
+            translate: full_translate(),
+        }
+        .render()
+        .unwrap();
+
+        assert!(html.contains(
+            r#"<form method="post" action="/admin/catalog/layers/swichpublished/layer-1" data-toast="updated">"#
+        ));
+        assert!(!html.contains("href='/admin/catalog/layers/delete"));
+        assert!(html.contains("'confirm-delete-cache', 'cache-cleared')"));
+    }
 }

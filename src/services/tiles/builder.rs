@@ -8,6 +8,7 @@ use crate::services::utils::{convert_fields, field_list, quote_field, validate_f
 use crate::{
     config::consts::*,
     error::AppResult,
+    filters::and_clauses,
     get_cache_wrapper, get_plugin_registry,
     models::catalog::Layer,
     monitor::{record_cache_hit, record_cache_miss, record_request, record_tile_latency},
@@ -437,8 +438,7 @@ pub async fn get_tile(
     let name_owned = format!("{}_{}", layer_conf.category.name, layer_conf.name);
     let name = &name_owned;
     let max_cache_age = layer_conf.max_cache_age.unwrap_or(0);
-    let mut local_where_clause = where_clause;
-    let original_local_where_clause_is_empty = local_where_clause.is_empty();
+    let has_request_filter = !where_clause.is_empty();
 
     let query = layer_conf.clone().filter.unwrap_or_default();
     let cache_wrapper = get_cache_wrapper();
@@ -450,7 +450,7 @@ pub async fn get_tile(
     let category = &layer_conf.category.name;
     let has_plugin = get_plugin_registry().has_plugin(name, category);
 
-    if local_where_clause.is_empty()
+    if !has_request_filter
         && !has_plugin
         && let Some(tile) = cache_wrapper.get_tile(name, z, x, y, max_cache_age).await
     {
@@ -462,10 +462,6 @@ pub async fn get_tile(
 
     if !query.is_empty() {
         validate_filter(&query)?;
-        if !local_where_clause.is_empty() {
-            local_where_clause.push_str(" AND ");
-        }
-        local_where_clause.push_str(&query);
     }
 
     // --- Lua plugin: filter hook ---
@@ -478,18 +474,16 @@ pub async fn get_tile(
         user,
         groups,
     };
-    if let Some(lua_filter) = get_plugin_registry()
+    let lua_filter = get_plugin_registry()
         .call_filter(name, category, &ctx)
         .await
-        && !lua_filter.is_empty()
-    {
+        .unwrap_or_default();
+    if !lua_filter.is_empty() {
         validate_filter(&lua_filter)?;
-        if !local_where_clause.is_empty() {
-            local_where_clause.push_str(" AND ");
-        }
-        local_where_clause.push_str(&lua_filter);
     }
     // --- end Lua plugin ---
+
+    let full_where_clause = and_clauses(&[&where_clause, &query, &lua_filter]);
 
     let tile: Bytes = query_database(
         pg_pool.clone(),
@@ -497,12 +491,12 @@ pub async fn get_tile(
         x,
         y,
         z,
-        local_where_clause.clone(),
+        full_where_clause,
         bindings,
     )
     .await?;
 
-    if original_local_where_clause_is_empty && !has_plugin {
+    if !has_request_filter && !has_plugin {
         cache_wrapper
             .write_tile(name, z, x, y, &tile, max_cache_age)
             .await?;
