@@ -52,6 +52,16 @@ pub struct SpatialIndex {
     pub is_view: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeometryIndexStatus {
+    Indexed,
+    Missing,
+    /// Views and foreign tables can't carry an index of their own.
+    Unverifiable,
+    /// The relation or its geometry column doesn't exist.
+    NotFound,
+}
+
 #[derive(Serialize, Debug)]
 pub struct DistinctValue {
     pub value: serde_json::Value,
@@ -509,6 +519,77 @@ pub async fn query_has_spatial_index(
     }))
 }
 
+/// Spatial index status of many `(schema, table, geometry)` columns in a single
+/// query, in the order given. Unlike `query_has_spatial_index`, a missing
+/// relation is reported as such instead of being assumed indexed.
+pub async fn query_spatial_index_statuses(
+    pool: &PgPool,
+    targets: &[(String, String, String)],
+) -> AppResult<Vec<GeometryIndexStatus>> {
+    let sql = r#"
+        SELECT
+            a.attnum IS NOT NULL AS found,
+            COALESCE(c.relkind IN ('v', 'f'), false) AS unverifiable,
+            NOT EXISTS (
+                -- A partitioned table is indexed when all its partitions are,
+                -- whether or not the parent has an index of its own.
+                SELECT 1
+                FROM (
+                    SELECT c.oid AS relid WHERE c.relkind <> 'p'
+                    UNION ALL
+                    SELECT p.relid::oid
+                    FROM pg_partition_tree(c.oid) p
+                    WHERE c.relkind = 'p' AND p.isleaf
+                ) part
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM pg_index i
+                    JOIN pg_class ic ON ic.oid = i.indexrelid
+                    JOIN pg_am am ON am.oid = ic.relam
+                    JOIN pg_attribute ia
+                        ON ia.attrelid = i.indrelid AND ia.attnum = ANY(i.indkey)
+                    WHERE i.indrelid = part.relid
+                      AND i.indisvalid
+                      AND ia.attname = t.geom
+                      AND am.amname IN ('gist', 'spgist', 'brin')
+                )
+            ) AS has_index
+        FROM unnest($1::text[], $2::text[], $3::text[])
+            WITH ORDINALITY AS t(schema_name, table_name, geom, ord)
+        LEFT JOIN pg_namespace n ON n.nspname = t.schema_name
+        LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name
+        LEFT JOIN pg_attribute a
+            ON a.attrelid = c.oid AND a.attname = t.geom AND NOT a.attisdropped
+        ORDER BY t.ord
+    "#;
+
+    let schemas: Vec<&str> = targets.iter().map(|t| t.0.as_str()).collect();
+    let tables: Vec<&str> = targets.iter().map(|t| t.1.as_str()).collect();
+    let geometries: Vec<&str> = targets.iter().map(|t| t.2.as_str()).collect();
+
+    let rows: Vec<(bool, bool, bool)> = sqlx::query_as(sql)
+        .bind(schemas)
+        .bind(tables)
+        .bind(geometries)
+        .fetch_all(pool)
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(found, unverifiable, has_index)| {
+            if !found {
+                GeometryIndexStatus::NotFound
+            } else if unverifiable {
+                GeometryIndexStatus::Unverifiable
+            } else if has_index {
+                GeometryIndexStatus::Indexed
+            } else {
+                GeometryIndexStatus::Missing
+            }
+        })
+        .collect())
+}
+
 /// `CREATE INDEX` suggestion for a missing spatial index, with identifiers
 /// escaped the same way as the rest of this module.
 pub fn suggested_spatial_index_sql(schema: &str, table: &str, geometry: &str) -> String {
@@ -638,5 +719,77 @@ mod tests {
         assert!(sql.contains(r#"ST_Extent("geom")"#), "{sql}");
         assert!(!sql.contains(r#"ST_Transform("geom""#), "{sql}");
         assert!(sql.contains(r#"FROM "public"."parcels""#));
+    }
+
+    /// Needs a PostgreSQL with PostGIS and postgres_fdw, so it only runs on demand:
+    /// `MVT_TEST_DATABASE_URL=postgres://... cargo test index_statuses -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs MVT_TEST_DATABASE_URL"]
+    async fn index_statuses_cover_every_kind_of_relation() {
+        use GeometryIndexStatus::*;
+
+        let url = std::env::var("MVT_TEST_DATABASE_URL").expect("MVT_TEST_DATABASE_URL");
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::raw_sql(
+            r#"
+            CREATE EXTENSION IF NOT EXISTS postgis;
+            CREATE EXTENSION IF NOT EXISTS postgres_fdw;
+            DROP SCHEMA IF EXISTS mvt_health_test CASCADE;
+            CREATE SCHEMA mvt_health_test;
+            SET search_path = mvt_health_test, public;
+            CREATE TABLE indexed (id int, geom geometry);
+            CREATE INDEX ON indexed USING gist (geom);
+            CREATE TABLE plain (id int PRIMARY KEY, geom geometry);
+            CREATE MATERIALIZED VIEW matview AS SELECT * FROM plain;
+            CREATE INDEX ON matview USING gist (geom);
+            CREATE TABLE parted (id int, geom geometry) PARTITION BY RANGE (id);
+            CREATE TABLE parted_1 PARTITION OF parted FOR VALUES FROM (0) TO (10);
+            CREATE INDEX ON parted_1 USING gist (geom);
+            CREATE TABLE half (id int, geom geometry) PARTITION BY RANGE (id);
+            CREATE TABLE half_1 PARTITION OF half FOR VALUES FROM (0) TO (10);
+            CREATE TABLE half_2 PARTITION OF half FOR VALUES FROM (10) TO (20);
+            CREATE INDEX ON half_1 USING gist (geom);
+            CREATE TABLE broken (id int, geom geometry);
+            CREATE INDEX broken_idx ON broken USING gist (geom);
+            UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'broken_idx'::regclass;
+            CREATE VIEW simple_view AS SELECT * FROM indexed;
+            DROP SERVER IF EXISTS mvt_health_srv CASCADE;
+            CREATE SERVER mvt_health_srv FOREIGN DATA WRAPPER postgres_fdw;
+            CREATE FOREIGN TABLE remote (id int, geom geometry) SERVER mvt_health_srv;
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let cases = [
+            ("indexed", "geom", Indexed),
+            ("plain", "geom", Missing),
+            ("matview", "geom", Indexed),
+            ("parted", "geom", Indexed),
+            ("half", "geom", Missing),
+            ("broken", "geom", Missing),
+            ("simple_view", "geom", Unverifiable),
+            ("remote", "geom", Unverifiable),
+            ("nope", "geom", NotFound),
+            ("plain", "nope", NotFound),
+        ];
+        let targets: Vec<_> = cases
+            .iter()
+            .map(|(table, geom, _)| {
+                (
+                    "mvt_health_test".to_string(),
+                    table.to_string(),
+                    geom.to_string(),
+                )
+            })
+            .collect();
+        let statuses = query_spatial_index_statuses(&pool, &targets).await.unwrap();
+
+        sqlx::raw_sql("DROP SCHEMA mvt_health_test CASCADE; DROP SERVER mvt_health_srv CASCADE;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(statuses, cases.map(|(_, _, expected)| expected));
     }
 }

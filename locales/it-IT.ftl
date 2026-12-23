@@ -35,6 +35,22 @@ feature-5-desc = Inietta filtri SQL personalizzati a runtime tramite script Lua 
 feature-6 = Metadati
 feature-6-desc = Catalogo di metadati basato su ISO 19115, accessibile tramite OGC API - Records.
 
+about = Informazioni
+about-subtitle = Cosa offre questo server di tile vettoriali.
+about-version = Versione
+home-layers = Layer
+home-categories = Categorie
+home-styles = Stili
+home-unpublished = non pubblicati
+health-title = Da verificare
+health-loading = Verifica dei layer in corso…
+health-error = Impossibile completare la verifica dei layer.
+health-ok = Nessun problema rilevato nei layer.
+health-missing-index = Layer senza indice spaziale
+health-not-found = Layer la cui tabella o colonna geometrica non è stata trovata
+health-unverifiable = Layer su viste o tabelle esterne, il cui indice non può essere verificato
+health-database-failed = Database non configurati o che non hanno risposto
+
 catalog-of-layers = Catalogo dei layer pubblicati
 list-of-styles = Elenco degli Stili
 list-of-sprites = Elenco degli Sprite

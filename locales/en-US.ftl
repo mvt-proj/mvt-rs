@@ -35,6 +35,22 @@ feature-5-desc = Inject custom SQL filters at runtime via Lua scripts — per-la
 feature-6 = Metadata
 feature-6-desc = ISO 19115-based metadata catalog, accessible via OGC API - Records.
 
+about = About
+about-subtitle = What this vector tile server can do.
+about-version = Version
+home-layers = Layers
+home-categories = Categories
+home-styles = Styles
+home-unpublished = unpublished
+health-title = Needs review
+health-loading = Checking layers…
+health-error = The layer check could not be completed.
+health-ok = No problems found in the layers.
+health-missing-index = Layers without a spatial index
+health-not-found = Layers whose table or geometry column was not found
+health-unverifiable = Layers over views or foreign tables, whose index cannot be verified
+health-database-failed = Databases not configured or not responding
+
 catalog-of-layers = Catalog of published layers
 list-of-styles = List of Styles
 list-of-sprites = List of Sprites

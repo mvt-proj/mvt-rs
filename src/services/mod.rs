@@ -1,4 +1,5 @@
 pub mod health;
+pub mod layer_health;
 pub mod legends;
 pub mod metadata;
 pub mod mvt_url;

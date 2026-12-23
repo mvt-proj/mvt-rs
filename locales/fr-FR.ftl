@@ -35,6 +35,22 @@ feature-5-desc = Injectez des filtres SQL personnalisés à l'exécution via des
 feature-6 = Métadonnées
 feature-6-desc = Catalogue de métadonnées basé sur ISO 19115, accessible via OGC API - Records.
 
+about = À propos
+about-subtitle = Ce que permet ce serveur de tuiles vectorielles.
+about-version = Version
+home-layers = Couches
+home-categories = Catégories
+home-styles = Styles
+home-unpublished = non publiées
+health-title = À vérifier
+health-loading = Vérification des couches…
+health-error = La vérification des couches n'a pas pu être effectuée.
+health-ok = Aucun problème détecté dans les couches.
+health-missing-index = Couches sans index spatial
+health-not-found = Couches dont la table ou la colonne de géométrie est introuvable
+health-unverifiable = Couches basées sur des vues ou des tables étrangères, dont l'index ne peut pas être vérifié
+health-database-failed = Bases de données non configurées ou qui n'ont pas répondu
+
 catalog-of-layers = Catalogue des couches publiées
 list-of-styles = Liste des Styles
 list-of-sprites = Liste des Sprites

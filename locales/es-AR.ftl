@@ -35,6 +35,22 @@ feature-5-desc = Inyectá filtros SQL personalizados en tiempo de ejecución med
 feature-6 = Metadatos
 feature-6-desc = Catálogo de metadatos basado en ISO 19115, accesible vía OGC API - Records.
 
+about = Acerca de
+about-subtitle = Qué podés hacer con este servidor de teselas vectoriales.
+about-version = Versión
+home-layers = Capas
+home-categories = Categorías
+home-styles = Estilos
+home-unpublished = sin publicar
+health-title = Para revisar
+health-loading = Verificando capas…
+health-error = No se pudo completar la verificación de las capas.
+health-ok = No se encontraron problemas en las capas.
+health-missing-index = Capas sin índice espacial
+health-not-found = Capas cuya tabla o columna de geometría no se encontró
+health-unverifiable = Capas sobre vistas o tablas foráneas, cuyo índice no se puede verificar
+health-database-failed = Bases de datos sin configurar o que no respondieron
+
 catalog-of-layers = Catálogo de capas publicadas
 list-of-styles = Listado de Estilos
 list-of-sprites = Listado de Iconos

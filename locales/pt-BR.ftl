@@ -35,6 +35,22 @@ feature-5-desc = Injete filtros SQL personalizados em tempo de execução via sc
 feature-6 = Metadados
 feature-6-desc = Catálogo de metadados baseado na ISO 19115, acessível via OGC API - Records.
 
+about = Sobre
+about-subtitle = O que este servidor de tiles vetoriais oferece.
+about-version = Versão
+home-layers = Camadas
+home-categories = Categorias
+home-styles = Estilos
+home-unpublished = não publicadas
+health-title = Para revisar
+health-loading = Verificando camadas…
+health-error = Não foi possível concluir a verificação das camadas.
+health-ok = Nenhum problema encontrado nas camadas.
+health-missing-index = Camadas sem índice espacial
+health-not-found = Camadas cuja tabela ou coluna de geometria não foi encontrada
+health-unverifiable = Camadas sobre views ou tabelas externas, cujo índice não pode ser verificado
+health-database-failed = Bancos de dados não configurados ou que não responderam
+
 catalog-of-layers = Catálogo de camadas publicadas
 list-of-styles = Lista de Estilos
 list-of-sprites = Lista de Sprites

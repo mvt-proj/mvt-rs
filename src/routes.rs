@@ -297,6 +297,11 @@ fn build_admin_routes() -> Router {
         .push(build_admin_metadata_routes())
         .push(build_admin_catalog_routes())
         .push(build_admin_database_routes())
+        .push(
+            Router::with_path("health/layers")
+                .hoop(auth::require_user_admin)
+                .get(html::admin::health::layers),
+        )
         .push(build_admin_system_routes())
         .push(build_admin_monitor_routes())
         .push(
@@ -487,6 +492,7 @@ fn build_public_routes() -> Router {
     Router::new()
         .hoop(i18n_middleware)
         .get(html::pages::index)
+        .push(Router::with_path("about").get(html::pages::about))
         .push(build_auth_routes())
         .push(build_protected_pages())
         .push(build_admin_routes())
@@ -732,6 +738,7 @@ mod tests {
         for path in [
             "/admin/plugins",
             "/admin/database/schemas",
+            "/admin/health/layers",
             "/admin/monitor/dashboard",
             "/admin/monitor/ssemetrics",
         ] {
