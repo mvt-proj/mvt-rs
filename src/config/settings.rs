@@ -79,6 +79,9 @@ pub struct PostgresDatabasesConfig {
     pub pool_max: u32,
     #[serde(default = "default_max_distinct_values")]
     pub max_distinct_values: u32,
+    /// Seconds a tile query may run before Postgres cancels it; 0 = no limit.
+    #[serde(default = "default_tile_timeout")]
+    pub tile_timeout_secs: u64,
     #[serde(flatten)]
     pub connections: HashMap<String, String>,
 }
@@ -91,6 +94,9 @@ fn default_pool_min() -> u32 {
 }
 fn default_pool_max() -> u32 {
     20
+}
+fn default_tile_timeout() -> u64 {
+    30
 }
 fn default_max_distinct_values() -> u32 {
     100
@@ -168,6 +174,7 @@ impl Settings {
             .set_default("postgres_databases.pool_min", 5)?
             .set_default("postgres_databases.pool_max", 20)?
             .set_default("postgres_databases.max_distinct_values", 100)?
+            .set_default("postgres_databases.tile_timeout_secs", 30)?
             .set_default("paths.config", "config")?
             .set_default("paths.cache", "cache")?
             .set_default("paths.assets", "map_assets")?
@@ -327,6 +334,7 @@ mod tests {
                 pool_min: 2,
                 pool_max: 5,
                 max_distinct_values: 100,
+                tile_timeout_secs: 30,
                 connections,
             },
             security: SecurityConfig {
@@ -494,5 +502,24 @@ mod tests {
         };
         assert!(!parse("server: {port: 5887}"));
         assert!(parse("server: {compression: true}"));
+    }
+
+    #[test]
+    fn tile_timeout_defaults_to_30_seconds_and_is_not_taken_for_a_database() {
+        let parse = |yaml: &str| {
+            config::Config::builder()
+                .add_source(config::File::from_str(yaml, config::FileFormat::Yaml))
+                .build()
+                .unwrap()
+                .try_deserialize::<Settings>()
+                .unwrap()
+                .postgres_databases
+        };
+        let default = parse("postgres_databases: {default: 'postgres://h/db'}");
+        assert_eq!(default.tile_timeout_secs, 30);
+        let custom =
+            parse("postgres_databases: {default: 'postgres://h/db', tile_timeout_secs: 5}");
+        assert_eq!(custom.tile_timeout_secs, 5);
+        assert_eq!(custom.connections.len(), 1);
     }
 }

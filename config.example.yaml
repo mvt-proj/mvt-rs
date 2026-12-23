@@ -39,6 +39,10 @@ postgres_databases:
   # return. A field whose estimated cardinality exceeds 3x this value is
   # rejected as too high-cardinality instead of running the full query.
   max_distinct_values: 100
+  # Seconds a tile query may run before Postgres cancels it and the client
+  # gets a 504, so a heavy layer can't hold every connection. 0 = no limit.
+  # Env var: MVT_POSTGRES_DATABASES__TILE_TIMEOUT_SECS
+  tile_timeout_secs: 30
   default: "postgres://user:password@host:5432/dbname"
   # secondary: "postgres://user:password@host2:5432/dbname2"
 

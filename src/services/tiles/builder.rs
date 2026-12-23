@@ -1,15 +1,15 @@
 use bytes::Bytes;
 use sqlx::PgPool;
 use std::time::Instant;
-// use tracing::{error, warn};
+use tracing::warn;
 
 use crate::services::tiles::cluster_grid::{ClusterGrid, WORLD, clustering_active};
 use crate::services::utils::{convert_fields, field_list, quote_field, validate_filter};
 use crate::{
     config::consts::*,
-    error::AppResult,
+    error::{AppError, AppResult},
     filters::and_clauses,
-    get_cache_wrapper, get_plugin_registry,
+    get_cache_wrapper, get_plugin_registry, get_tile_timeout_secs,
     models::catalog::Layer,
     monitor::{record_cache_hit, record_cache_miss, record_request, record_tile_latency},
     plugins::PluginContext,
@@ -305,6 +305,13 @@ fn render_label_sql(
     )
 }
 
+/// Opens the transaction a tile query runs in. `SET LOCAL` keeps the limit
+/// off the other users of the pool and works behind PgBouncer.
+fn begin_with_timeout_sql(timeout_secs: u64) -> Option<String> {
+    let millis = timeout_secs.saturating_mul(1000).min(i32::MAX as u64);
+    (millis > 0).then(|| format!("BEGIN; SET LOCAL statement_timeout = {millis}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_layer_query(
     pg_pool: &PgPool,
@@ -342,7 +349,15 @@ async fn run_layer_query(
         }
     }
 
-    let rec = query_builder.fetch_one(pg_pool).await?;
+    let rec = match begin_with_timeout_sql(get_tile_timeout_secs()) {
+        Some(begin) => {
+            let mut tx = pg_pool.begin_with(sqlx::AssertSqlSafe(begin)).await?;
+            let rec = query_builder.fetch_one(&mut *tx).await?;
+            tx.commit().await?;
+            rec
+        }
+        None => query_builder.fetch_one(pg_pool).await?,
+    };
     Ok(rec.0.unwrap_or_default())
 }
 
@@ -483,7 +498,8 @@ pub async fn get_tile(
     record_cache_miss();
 
     if !query.is_empty() {
-        validate_filter(&query)?;
+        validate_filter(&query)
+            .map_err(|e| AppError::ConfigurationError(format!("filter of layer '{name}': {e}")))?;
     }
 
     // --- Lua plugin: filter hook ---
@@ -498,10 +514,11 @@ pub async fn get_tile(
     };
     let lua_filter = get_plugin_registry()
         .call_filter(name, category, &ctx)
-        .await
+        .await?
         .unwrap_or_default();
     if !lua_filter.is_empty() {
-        validate_filter(&lua_filter)?;
+        validate_filter(&lua_filter)
+            .map_err(|e| AppError::PluginError(format!("filter for layer '{name}': {e}")))?;
     }
     // --- end Lua plugin ---
 
@@ -519,9 +536,13 @@ pub async fn get_tile(
     .await?;
 
     if !has_request_filter && !has_plugin {
-        cache_wrapper
+        // The tile is good even if it can't be kept (full disk, Redis down).
+        if let Err(e) = cache_wrapper
             .write_tile(name, z, x, y, &tile, max_cache_age)
-            .await?;
+            .await
+        {
+            warn!(layer = %name, error = %e, "Could not cache tile");
+        }
     }
 
     record_tile_latency(name, "database", start.elapsed().as_secs_f64());
@@ -851,5 +872,20 @@ mod tests {
             assert!(sql.contains(&format!("WHERE ST_PointOnSurface(geom) && {envelope}")));
             assert!(sql.contains("AND (kind = $9)"));
         }
+    }
+
+    #[test]
+    fn tile_queries_run_under_a_statement_timeout_unless_disabled() {
+        assert_eq!(begin_with_timeout_sql(0), None);
+        assert_eq!(
+            begin_with_timeout_sql(30).unwrap(),
+            "BEGIN; SET LOCAL statement_timeout = 30000"
+        );
+        // Postgres rejects values over i32::MAX.
+        assert!(
+            begin_with_timeout_sql(u64::MAX)
+                .unwrap()
+                .ends_with(" 2147483647")
+        );
     }
 }

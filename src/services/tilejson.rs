@@ -10,7 +10,7 @@ use crate::{
     error::AppResult,
     get_catalog, get_public_url,
     models::catalog::{Layer, StateLayer},
-    services::utils::validate_user_groups,
+    services::{tiles::handlers as tiles, utils::validate_user_groups},
 };
 
 /// A single entry of the TileJSON 3.0.0 `vector_layers` array.
@@ -210,11 +210,10 @@ async fn layer_fields(layer: &Layer) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn set_json_cache_headers(res: &mut Response) {
-    res.headers_mut().insert(
-        "Cache-Control",
-        HeaderValue::from_static("public, max-age=3600"),
-    );
+fn set_json_cache_headers(res: &mut Response, restricted: bool) {
+    if let Ok(value) = HeaderValue::from_str(&tiles::cache_control(3600, restricted)) {
+        res.headers_mut().insert("Cache-Control", value);
+    }
 }
 
 #[handler]
@@ -249,7 +248,7 @@ pub async fn tilejson_layer(
     let fields = layer_fields(&layer).await;
     let base_url = base_url_from_request(req);
 
-    set_json_cache_headers(res);
+    set_json_cache_headers(res, tiles::is_restricted(&layer));
     res.render(Json(build_tilejson(&layer, bounds, fields, &base_url)));
     Ok(())
 }
@@ -266,6 +265,7 @@ pub async fn tilejson_index(
     };
     let base_url = base_url_from_request(req);
 
+    let restricted = layers.iter().any(tiles::is_restricted);
     let mut entries = Vec::new();
     for layer in layers {
         if !validate_user_groups(req, &layer, depot).await? {
@@ -284,7 +284,7 @@ pub async fn tilejson_index(
         });
     }
 
-    set_json_cache_headers(res);
+    set_json_cache_headers(res, restricted);
     res.render(Json(entries));
     Ok(())
 }

@@ -88,6 +88,7 @@ postgres_databases:
   pool_min: 5
   pool_max: 20
   max_distinct_values: 100
+  tile_timeout_secs: 30
   default: "postgres://user:password@host:5432/database"
   # foo: "postgres://user:password@host:5432/database_foo"
 
@@ -122,6 +123,7 @@ Algunas notas:
 - `postgres_databases` puede contener varias conexiones con nombre; cada capa elige de cuál lee. La entrada `default` es obligatoria.
 - `pool_min`/`pool_max` definen el tamaño del pool de conexiones por base de datos. Un tile compuesto o de categoría consulta cada layer subyacente en paralelo, así que `pool_max` necesita margen para varios pans concurrentes, no solo una query a la vez. En modo cluster, cada instancia abre su propio pool — mantené `instancias × pool_max` cómodamente por debajo del `max_connections` de Postgres.
 - `max_distinct_values` limita cuántos valores distintos devuelve el endpoint admin "distinct" de una layer, y (a 3x ese valor) la cardinalidad estimada a partir de la cual rechaza un campo por ser demasiado alto en cardinalidad en lugar de ejecutar la query completa.
+- `tile_timeout_secs` cancela la query de un tile que tarde más de esa cantidad de segundos (30 por defecto, `0` lo desactiva) y responde 504, así una layer pesada no ocupa todas las conexiones del pool.
 - `database.sqlite_path` es el archivo SQLite interno donde MVT Server guarda su propia configuración (usuarios, grupos, catálogo, estilos). La ruta es relativa a `paths.config` y el archivo se crea automáticamente en el primer inicio.
 - `database.redis_url` cambia la caché de tiles de disco a Redis — ver [Caché](#caché).
 - `paths.plugins` apunta al directorio de plugins Lua — ver [docs/plugins.md](docs/plugins.md).
@@ -170,7 +172,7 @@ El panel de administración es donde se gestiona toda la plataforma. Está organ
 
 ### Grupos (Roles de Usuario)
 
-Los grupos definen roles con distintos niveles de acceso. Creá grupos y asignales permisos para controlar quién puede realizar tareas administrativas, publicar capas o crear estilos. Las capas también pueden restringirse para que solo los miembros de ciertos grupos puedan consumirlas.
+Los grupos definen roles con distintos niveles de acceso. Creá grupos y asignales permisos para controlar quién puede realizar tareas administrativas, publicar capas o crear estilos. Las capas también pueden restringirse para que solo los miembros de ciertos grupos puedan consumirlas, ya sea desde la interfaz web, con un token o con Basic Auth. Los miembros del grupo "admin" pueden ver todas las capas.
 
 ### Usuarios
 
@@ -436,7 +438,7 @@ Devuelve el documento TileJSON de esa capa:
 **Notas:**
 - `name` proviene del alias de la capa (o de su nombre si no hay alias); `description` proviene de la descripción de la capa.
 - Cada entrada de `fields` se describe con el comentario de la columna en PostgreSQL cuando está definido (`COMMENT ON COLUMN ...`), o con el nombre de su tipo en caso contrario.
-- El control de acceso replica el del endpoint de tiles: solo se sirven capas publicadas, y las capas restringidas por grupo requieren autenticación (404 / 403 en caso contrario).
+- El control de acceso replica el del endpoint de tiles: solo se sirven capas publicadas, y las capas restringidas por grupo requieren un usuario de alguno de sus grupos (404 / 403 en caso contrario).
 - Detrás de un proxy o balanceador de carga, configurá `server.public_url` (ver [Configuración](#configuración)) para que las URLs del documento usen tu dominio público.
 
 ---

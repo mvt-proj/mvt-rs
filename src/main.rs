@@ -92,6 +92,12 @@ pub fn get_max_distinct_values() -> u32 {
     MAX_DISTINCT_VALUES.get().copied().unwrap_or(100)
 }
 
+static TILE_TIMEOUT_SECS: OnceLock<u64> = OnceLock::new();
+#[inline]
+pub fn get_tile_timeout_secs() -> u64 {
+    TILE_TIMEOUT_SECS.get().copied().unwrap_or(30)
+}
+
 /// Delay applied before invalidating the shared cache after a layer edit.
 /// `Some` in clustered owner/shared modes (so peers reload the new config
 /// before the cache is cleared); `None` means invalidate immediately.
@@ -319,6 +325,9 @@ async fn main() -> AppResult<()> {
         MAX_DISTINCT_VALUES
             .set(settings.postgres_databases.max_distinct_values)
             .unwrap();
+        TILE_TIMEOUT_SECS
+            .set(settings.postgres_databases.tile_timeout_secs)
+            .unwrap();
         JWT_SECRET
             .set(settings.security.jwt_secret.clone())
             .unwrap();
@@ -378,6 +387,9 @@ async fn main() -> AppResult<()> {
         MAP_ASSETS_DIR.set(settings.paths.assets.clone()).unwrap();
         MAX_DISTINCT_VALUES
             .set(settings.postgres_databases.max_distinct_values)
+            .unwrap();
+        TILE_TIMEOUT_SECS
+            .set(settings.postgres_databases.tile_timeout_secs)
             .unwrap();
         JWT_SECRET
             .set(settings.security.jwt_secret.clone())

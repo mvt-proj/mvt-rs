@@ -159,7 +159,7 @@ lay_result = layer_plugin.filter(ctx)      -- e.g. "type = 'primary'"
 final = "active = true AND type = 'primary'"
 ```
 
-Empty strings are skipped. `None` (plugin absent or runtime error) contributes nothing.
+Empty strings are skipped, and an absent or disabled plugin contributes nothing.
 
 | cat result | layer result | combined |
 |---|---|---|
@@ -189,12 +189,14 @@ If a layer has no active plugin, normal cache behavior applies (`public, max-age
 
 | Situation | Behavior |
 |---|---|
-| Script has invalid Lua syntax | Logged as warning at startup; plugin not loaded |
-| `filter()` not defined | Returns `None` (no filter, no crash) |
-| `filter()` raises a runtime error | Logged as warning; that plugin contributes `None` |
-| Returned string fails SQL injection check | Request fails with 400 Bad Request |
+| Script has invalid Lua syntax or can't be read | Logged as an error at startup; every tile it applies to fails with 500 |
+| `filter()` not defined, or returns something other than a string (including `nil`) | Tile fails with 500 |
+| `filter()` raises a runtime error | Tile fails with 500 |
+| Returned string fails the SQL injection check | Tile fails with 500 |
 
-The server never crashes due to a plugin error. A misbehaving plugin produces a warning in the log and the tile is served without the plugin's filter.
+A plugin may be what restricts the data, so a tile is never served without its filter. The cause is written to the log and is not sent to the client. To serve the layers again while you fix the script, disable the plugin at `/admin/plugins`.
+
+In a composite or category tile, only the affected layers are left out (see `X-Failed-Layers`), and the response is not cached.
 
 ## Performance
 

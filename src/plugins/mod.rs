@@ -5,6 +5,7 @@ use std::sync::RwLock;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::error::{AppError, AppResult};
 use crate::filters::and_clauses;
 
 /// Parsed `-- @key value` annotations from the top of a Lua plugin file.
@@ -67,7 +68,9 @@ pub struct PluginContext {
 /// When both exist for a given request, both `filter()` functions run and
 /// their WHERE clauses are combined with AND.
 pub struct LuaPluginRegistry {
-    plugins: HashMap<String, Mutex<Lua>>,
+    /// `Err` holds why a script failed to load. It still counts as a plugin,
+    /// so its layers stay blocked instead of being served unfiltered.
+    plugins: HashMap<String, Result<Mutex<Lua>, String>>,
     info: Vec<PluginInfo>,
     /// In-memory enabled/disabled state per plugin key, independent of the
     /// loaded Lua VMs so toggling doesn't require reloading anything. A key
@@ -168,30 +171,26 @@ impl LuaPluginRegistry {
                 None => continue,
             };
 
-            let source = match std::fs::read_to_string(&path) {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!("Cannot read plugin {:?}: {}", path, e);
-                    continue;
+            let (source, loaded) = match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    let loaded = Self::load_plugin(&key, &source).map_err(|e| e.to_string());
+                    (source, loaded)
                 }
+                Err(e) => (String::new(), Err(e.to_string())),
             };
-
-            match Self::load_plugin(&key, &source) {
-                Ok(lua) => {
-                    info!("Loaded Lua plugin: '{}' ({:?})", key, path);
-                    let doc = parse_doc(&source);
-                    plugin_list.push(PluginInfo {
-                        key: key.clone(),
-                        source,
-                        doc,
-                        enabled: true,
-                    });
-                    plugins.insert(key, Mutex::new(lua));
-                }
-                Err(e) => {
-                    warn!("Failed to load plugin '{}': {}", key, e);
-                }
+            match &loaded {
+                Ok(_) => info!("Loaded Lua plugin: '{}' ({:?})", key, path),
+                Err(e) => tracing::error!(
+                    "Failed to load plugin '{key}': {e}. Its layers are blocked until it is fixed or disabled"
+                ),
             }
+            plugin_list.push(PluginInfo {
+                key: key.clone(),
+                doc: parse_doc(&source),
+                source,
+                enabled: true,
+            });
+            plugins.insert(key, loaded.map(Mutex::new));
         }
 
         plugin_list.sort_by(|a, b| a.key.cmp(&b.key));
@@ -226,18 +225,20 @@ impl LuaPluginRegistry {
 
     /// Calls `filter(ctx)` on the category plugin and/or the layer plugin.
     /// Returns the combined WHERE clause (ANDed), or `None` if no plugin exists.
+    /// A plugin that can't answer is an error: its filter may be what restricts
+    /// the data, so the tile must not be served without it.
     pub async fn call_filter(
         &self,
         layer_key: &str,
         category: &str,
         ctx: &PluginContext,
-    ) -> Option<String> {
-        let cat_result = self.call_single_filter(category, ctx).await;
-        let layer_result = self.call_single_filter(layer_key, ctx).await;
+    ) -> AppResult<Option<String>> {
+        let cat_result = self.call_single_filter(category, ctx).await?;
+        let layer_result = self.call_single_filter(layer_key, ctx).await?;
 
         // None + None → no plugin active
         if cat_result.is_none() && layer_result.is_none() {
-            return None;
+            return Ok(None);
         }
 
         let clauses: Vec<String> = [cat_result, layer_result]
@@ -246,17 +247,26 @@ impl LuaPluginRegistry {
             .filter(|clause| !clause.is_empty())
             .collect();
 
-        Some(match clauses.as_slice() {
+        Ok(Some(match clauses.as_slice() {
             [single] => single.clone(),
             many => and_clauses(&many.iter().map(String::as_str).collect::<Vec<_>>()),
-        })
+        }))
     }
 
-    async fn call_single_filter(&self, key: &str, ctx: &PluginContext) -> Option<String> {
-        let lua_mutex = self.plugins.get(key)?;
+    async fn call_single_filter(
+        &self,
+        key: &str,
+        ctx: &PluginContext,
+    ) -> AppResult<Option<String>> {
+        let Some(plugin) = self.plugins.get(key) else {
+            return Ok(None);
+        };
         if !self.is_plugin_enabled(key) {
-            return None;
+            return Ok(None);
         }
+        let lua_mutex = plugin
+            .as_ref()
+            .map_err(|e| AppError::PluginError(format!("'{key}' failed to load: {e}")))?;
         let lua = lua_mutex.lock().await;
 
         let result = (|| -> LuaResult<String> {
@@ -276,13 +286,9 @@ impl LuaPluginRegistry {
             filter_fn.call(lua_ctx)
         })();
 
-        match result {
-            Ok(s) => Some(s),
-            Err(e) => {
-                warn!(plugin = %key, error = %e, "Lua filter hook error");
-                None
-            }
-        }
+        result
+            .map(Some)
+            .map_err(|e| AppError::PluginError(format!("'{key}' filter() failed: {e}")))
     }
 
     /// Builds a registry directly from a map of key → script source.
@@ -292,18 +298,14 @@ impl LuaPluginRegistry {
         let mut plugins = HashMap::new();
         let mut info = Vec::new();
         for (key, script) in scripts {
-            match Self::load_plugin(key, script) {
-                Ok(lua) => {
-                    plugins.insert(key.to_string(), Mutex::new(lua));
-                    info.push(PluginInfo {
-                        key: key.to_string(),
-                        source: script.to_string(),
-                        doc: parse_doc(script),
-                        enabled: true,
-                    });
-                }
-                Err(e) => panic!("Test plugin '{}' failed to load: {}", key, e),
-            }
+            let loaded = Self::load_plugin(key, script).map_err(|e| e.to_string());
+            plugins.insert(key.to_string(), loaded.map(Mutex::new));
+            info.push(PluginInfo {
+                key: key.to_string(),
+                source: script.to_string(),
+                doc: parse_doc(script),
+                enabled: true,
+            });
         }
         Self {
             plugins,
@@ -364,7 +366,8 @@ mod tests {
         let registry = LuaPluginRegistry::from_scripts(&[]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert!(result.is_none());
     }
 
@@ -378,7 +381,8 @@ mod tests {
         )]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some(String::new()));
     }
 
@@ -390,7 +394,8 @@ mod tests {
         )]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("population > 1000".to_string()));
     }
 
@@ -408,12 +413,14 @@ mod tests {
 
         let low_zoom = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 8))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(low_zoom, Some("area > 5000".to_string()));
 
         let high_zoom = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 14))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(high_zoom, Some(String::new()));
     }
 
@@ -427,7 +434,8 @@ mod tests {
         let registry = LuaPluginRegistry::from_scripts(&[("pub_roads", script)]);
         let result = registry
             .call_filter("pub_roads", "pub", &ctx("roads", "pub", 12))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("pub_roads_12".to_string()));
     }
 
@@ -442,10 +450,12 @@ mod tests {
 
         let r1 = registry
             .call_filter("mycat_layer1", "mycat", &ctx("layer1", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         let r2 = registry
             .call_filter("mycat_layer2", "mycat", &ctx("layer2", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
 
         assert_eq!(r1, Some("active = true".to_string()));
         assert_eq!(r2, Some("active = true".to_string()));
@@ -459,7 +469,8 @@ mod tests {
         )]);
         let result = registry
             .call_filter("othercat_layer", "othercat", &ctx("layer", "othercat", 10))
-            .await;
+            .await
+            .unwrap();
         assert!(result.is_none());
     }
 
@@ -476,7 +487,8 @@ mod tests {
         ]);
         let result = registry
             .call_filter("mycat_roads", "mycat", &ctx("roads", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(
             result,
             Some("(active = true) AND (type = 'primary')".to_string())
@@ -494,7 +506,8 @@ mod tests {
         ]);
         let result = registry
             .call_filter("mycat_roads", "mycat", &ctx("roads", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         // category returns "", layer returns clause → only the clause, no leading AND
         assert_eq!(result, Some("type = 'primary'".to_string()));
     }
@@ -508,7 +521,8 @@ mod tests {
         ]);
         let result = registry
             .call_filter("mycat_roads", "mycat", &ctx("roads", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some(String::new()));
     }
 
@@ -522,7 +536,8 @@ mod tests {
         )]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("1=0".to_string()));
     }
 
@@ -534,31 +549,38 @@ mod tests {
         assert!(result.is_err());
     }
 
+    // A filter may be what restricts the data, so a plugin that can't answer
+    // must stop the tile instead of letting it through unfiltered.
     #[tokio::test]
-    async fn runtime_error_in_filter_returns_none_for_that_plugin() {
-        // Script loads fine but filter() raises a runtime error
-        let script = r#"
-            function filter(ctx)
-                error("something went wrong")
-            end
-        "#;
-        let registry = LuaPluginRegistry::from_scripts(&[("mycat_mylayer", script)]);
-        // Runtime error → None (logged as warning, does not crash the request)
-        let result = registry
-            .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
-        assert!(result.is_none());
+    async fn a_plugin_that_cannot_produce_a_filter_is_an_error() {
+        for (case, script) in [
+            ("runtime error", "function filter(ctx) error('boom') end"),
+            ("no filter()", "-- no filter function defined"),
+            ("nil result", "function filter(ctx) end"),
+            ("syntax error", "function filter(ctx"),
+        ] {
+            let registry = LuaPluginRegistry::from_scripts(&[
+                ("mycat", script),
+                ("mycat_mylayer", "function filter(ctx) return 'a = 1' end"),
+            ]);
+            assert!(registry.has_plugin("mycat_other", "mycat"), "{case}");
+            let result = registry
+                .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
+                .await;
+            assert!(matches!(result, Err(AppError::PluginError(_))), "{case}");
+        }
     }
 
     #[tokio::test]
-    async fn missing_filter_function_returns_none() {
-        // Script loads but defines no filter() function
-        let registry =
-            LuaPluginRegistry::from_scripts(&[("mycat_mylayer", "-- no filter function defined")]);
+    async fn a_broken_plugin_can_be_switched_off_from_the_admin() {
+        let registry = LuaPluginRegistry::from_scripts(&[("mycat_mylayer", "function filter(ctx")]);
+        assert_eq!(registry.list_plugins()[0].key, "mycat_mylayer");
+        registry.set_plugin_enabled("mycat_mylayer", false);
+        assert!(!registry.has_plugin("mycat_mylayer", "mycat"));
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
             .await;
-        assert!(result.is_none());
+        assert!(matches!(result, Ok(None)));
     }
 
     // --- ctx.user / ctx.groups -----------------------------------------------
@@ -589,7 +611,8 @@ mod tests {
                 "mycat",
                 &ctx_with_user("mylayer", "mycat", "alice", &[]),
             )
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("alice".to_string()));
     }
 
@@ -606,7 +629,8 @@ mod tests {
         let registry = LuaPluginRegistry::from_scripts(&[("mycat_mylayer", script)]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("1=0".to_string()));
     }
 
@@ -630,7 +654,8 @@ mod tests {
                 "mycat",
                 &ctx_with_user("mylayer", "mycat", "alice", &["viewer", "premium"]),
             )
-            .await;
+            .await
+            .unwrap();
         assert_eq!(premium, Some(String::new()));
 
         let regular = registry
@@ -639,7 +664,8 @@ mod tests {
                 "mycat",
                 &ctx_with_user("mylayer", "mycat", "bob", &["viewer"]),
             )
-            .await;
+            .await
+            .unwrap();
         assert_eq!(regular, Some("public = true".to_string()));
     }
 
@@ -653,7 +679,8 @@ mod tests {
         let registry = LuaPluginRegistry::from_scripts(&[("mycat_mylayer", script)]);
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("0".to_string()));
     }
 
@@ -708,7 +735,8 @@ mod tests {
 
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert!(result.is_none());
     }
 
@@ -725,7 +753,8 @@ mod tests {
 
         let result = registry
             .call_filter("mycat_mylayer", "mycat", &ctx("mylayer", "mycat", 10))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(result, Some("active = true".to_string()));
     }
 

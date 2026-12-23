@@ -4,7 +4,10 @@ use std::sync::OnceLock;
 use tracing::warn;
 
 use crate::{
-    auth::JwtClaims,
+    auth::{
+        JwtClaims,
+        models::{Auth, User},
+    },
     error::{AppError, AppResult},
     get_auth, get_jwt_secret,
     html::utils::get_session_data,
@@ -224,103 +227,84 @@ pub fn validate_filter(filter: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// User named by an `Authorization` header (Bearer JWT or Basic), if valid.
+fn user_from_authorization<'a>(auth: &'a Auth, authorization: &str) -> AppResult<Option<&'a User>> {
+    let Some(token) = authorization.strip_prefix("Bearer ") else {
+        return if authorization.is_empty() {
+            Ok(None)
+        } else {
+            auth.get_user_by_authorization(authorization)
+        };
+    };
+    let claims = jsonwebtoken::DecodingKey::from_secret(get_jwt_secret().as_bytes())
+        .and_then(|key| {
+            jsonwebtoken::decode::<JwtClaims>(
+                token.trim(),
+                &key,
+                &jsonwebtoken::Validation::default(),
+            )
+        })
+        .ok();
+    Ok(claims.and_then(|data| auth.get_user_by_id(&data.claims.id)))
+}
+
+fn authorization_header(req: &Request) -> &str {
+    req.headers()
+        .get("authorization")
+        .and_then(|ah| ah.to_str().ok())
+        .unwrap_or("")
+}
+
 /// Extracts the authenticated user's username and group names from the request.
 /// Returns (None, None) when the request is unauthenticated.
 pub async fn get_request_user(
     req: &Request,
     depot: &mut salvo::Depot,
 ) -> (Option<String>, Option<Vec<String>>) {
-    let authorization = req
-        .headers()
-        .get("authorization")
-        .and_then(|ah| ah.to_str().ok())
-        .unwrap_or("");
-
-    if authorization.starts_with("Bearer ") {
-        let token = authorization.trim_start_matches("Bearer ").trim();
-        let jwt_secret = get_jwt_secret();
-        if let Ok(key) = jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes())
-            && let Ok(data) =
-                jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default())
-        {
-            let auth = get_auth().await.read().await;
-            if let Some(user) = auth.get_user_by_id(&data.claims.id) {
-                return (
-                    Some(user.username.clone()),
-                    Some(user.groups_as_vec_string()),
-                );
-            }
-        }
-    } else if !authorization.is_empty() {
-        let auth = get_auth().await.read().await;
-        if let Ok(Some(user)) = auth.get_user_by_authorization(authorization) {
-            return (
-                Some(user.username.clone()),
-                Some(user.groups_as_vec_string()),
-            );
-        }
-    }
-
-    let (is_auth, user) = get_session_data(depot).await;
-    if is_auth && let Some(user) = user {
-        return (
+    let identity = |user: &User| {
+        (
             Some(user.username.clone()),
             Some(user.groups_as_vec_string()),
-        );
+        )
+    };
+    {
+        let auth = get_auth().await.read().await;
+        if let Ok(Some(user)) = user_from_authorization(&auth, authorization_header(req)) {
+            return identity(user);
+        }
     }
 
-    (None, None)
+    let (_, user) = get_session_data(depot).await;
+    user.as_ref().map(identity).unwrap_or_default()
 }
 
+/// Whether the requester may see `layer`: anyone if it has no groups,
+/// otherwise its members and admins, however they authenticate.
 pub async fn validate_user_groups(
     req: &Request,
     layer: &Layer,
     depot: &mut Depot,
 ) -> AppResult<bool> {
-    let Some(groups) = layer.groups.as_ref() else {
-        return Ok(true);
-    };
+    let groups = layer.groups.as_deref().unwrap_or_default();
     if groups.is_empty() {
         return Ok(true);
     }
-
-    let authorization = req
-        .headers()
-        .get("authorization")
-        .and_then(|ah| ah.to_str().ok())
-        .unwrap_or("");
-
-    let mut has_common_group = false;
-    let auth = get_auth().await.read().await;
-
-    if authorization.starts_with("Bearer ") {
-        let token = authorization.trim_start_matches("Bearer ").trim();
-        let jwt_secret = get_jwt_secret();
-        let token_data = jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes())
-            .ok()
-            .and_then(|key| {
-                jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default())
-                    .ok()
-            });
-
-        if let Some(data) = token_data
-            && let Some(user) = auth.get_user_by_id(&data.claims.id)
-        {
-            let user_group_ids: std::collections::HashSet<_> =
-                user.groups.iter().map(|g| &g.id).collect();
-            has_common_group = groups.iter().any(|g| user_group_ids.contains(&g.id));
-        }
-    } else if !authorization.is_empty() {
-        let user = auth.get_user_by_authorization(authorization)?.cloned();
-        if let Some(user) = user {
-            let user_group_ids: std::collections::HashSet<_> =
-                user.groups.iter().map(|g| &g.id).collect();
-            has_common_group = groups.iter().any(|g| user_group_ids.contains(&g.id));
+    let may_see = |user: &User| {
+        user.is_admin()
+            || user
+                .groups
+                .iter()
+                .any(|group| groups.iter().any(|g| g.id == group.id))
+    };
+    {
+        let auth = get_auth().await.read().await;
+        if user_from_authorization(&auth, authorization_header(req))?.is_some_and(may_see) {
+            return Ok(true);
         }
     }
 
-    let (is_auth, _) = get_session_data(depot).await;
-    Ok(has_common_group || is_auth)
+    let (_, user) = get_session_data(depot).await;
+    Ok(user.as_ref().is_some_and(may_see))
 }
 
 /// Normalizes an entity name (layer, style, category, group) for use in URLs
@@ -384,4 +368,53 @@ pub fn validate_style_json(style: &str) -> AppResult<()> {
     serde_json::from_str::<serde_json::Value>(style)
         .map(|_| ())
         .map_err(|e| AppError::InvalidInput(format!("style is not valid JSON: {e}")))
+}
+
+#[cfg(test)]
+mod group_access_tests {
+    use super::*;
+    use crate::auth::{models::Group, test_support::service_with_session};
+    use crate::models::catalog::tests::test_layer;
+    use salvo::prelude::*;
+    use salvo::test::{ResponseExt, TestClient};
+
+    #[handler]
+    async fn allowed(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+        let mut layer = test_layer();
+        layer.groups = req.query::<String>("group").map(|id| {
+            vec![Group {
+                name: id.clone(),
+                id,
+                description: String::new(),
+            }]
+        });
+        let allowed = validate_user_groups(req, &layer, depot).await.unwrap();
+        res.render(allowed.to_string());
+    }
+
+    async fn can_see(user: Option<&'static str>, group: &str) -> bool {
+        let service = service_with_session(user, Router::new().get(allowed));
+        TestClient::get(format!("http://127.0.0.1:5800/{group}"))
+            .send(&service)
+            .await
+            .take_string()
+            .await
+            .unwrap()
+            == "true"
+    }
+
+    #[tokio::test]
+    async fn web_sessions_only_see_the_restricted_layers_of_their_groups() {
+        assert!(can_see(Some("viewer"), "?group=users").await);
+        assert!(!can_see(Some("viewer"), "?group=secret").await);
+        assert!(!can_see(Some("metadata"), "?group=secret").await);
+        assert!(!can_see(Some("deleted"), "?group=secret").await);
+        assert!(!can_see(None, "?group=secret").await);
+    }
+
+    #[tokio::test]
+    async fn admins_see_every_layer_and_open_layers_are_for_everyone() {
+        assert!(can_see(Some("admin"), "?group=secret").await);
+        assert!(can_see(None, "").await);
+    }
 }

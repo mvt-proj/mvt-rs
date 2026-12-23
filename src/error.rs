@@ -114,6 +114,9 @@ pub enum AppError {
     #[error("HTTP client error: {0}")]
     HttpClientError(#[from] reqwest::Error),
 
+    #[error("Lua plugin error: {0}")]
+    PluginError(String),
+
     #[error("Too many distinct values: {0}")]
     TooManyDistinctValues(String),
 }

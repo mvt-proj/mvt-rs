@@ -33,17 +33,8 @@ impl DiskCache {
     pub async fn delete_cache_dir(&self, catalog: Catalog) {
         for layer in catalog.layers.iter() {
             if layer.delete_cache_on_start.unwrap_or(false) {
-                let dir_path = Path::new(&self.cache_dir).join(&layer.name);
-
-                if let Err(err) = tokio::fs::remove_dir_all(&dir_path).await {
-                    tracing::warn!(
-                        "Failed to delete the cache directory {:?}: {}",
-                        &dir_path,
-                        err
-                    );
-                } else {
-                    tracing::warn!("Directory {:?} deleted successfully.", &dir_path);
-                }
+                let key = format!("{}_{}", layer.category.name, layer.name);
+                self.delete_layer_cache(&key).await;
             }
         }
     }
@@ -51,14 +42,15 @@ impl DiskCache {
     pub async fn delete_layer_cache(&self, layer_name: &String) {
         let dir_path = Path::new(&self.cache_dir).join(layer_name);
 
-        if let Err(err) = tokio::fs::remove_dir_all(&dir_path).await {
-            tracing::warn!(
+        match tokio::fs::remove_dir_all(&dir_path).await {
+            Ok(()) => tracing::info!("Cache directory {:?} deleted", &dir_path),
+            // Nothing cached yet.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(
                 "Failed to delete the cache directory {:?}: {}",
                 &dir_path,
                 err
-            );
-        } else {
-            tracing::warn!("Directory {:?} deleted successfully.", &dir_path);
+            ),
         }
     }
 
@@ -98,11 +90,22 @@ impl DiskCache {
             fs::create_dir_all(parent).await?;
         }
 
-        let mut file = File::create(tilepath).await?;
-        file.write_all(tile).await?;
-        file.flush().await?;
+        // Written aside and renamed, so a full disk or a concurrent reader
+        // never sees half a tile.
+        let temp_path = tilepath.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let written = async {
+            let mut file = File::create(&temp_path).await?;
+            file.write_all(tile).await?;
+            file.flush().await?;
+            drop(file);
+            fs::rename(&temp_path, tilepath).await
+        }
+        .await;
+        if written.is_err() {
+            let _ = fs::remove_file(&temp_path).await;
+        }
 
-        Ok(())
+        Ok(written?)
     }
 
     /// Returns the current version counter for a layer, served from an
@@ -261,6 +264,67 @@ mod tests {
             url: None,
             groups: None,
         }
+    }
+
+    // A full disk fails halfway through; a truncated tile left behind would
+    // be served as a cache hit from then on.
+    #[tokio::test]
+    async fn a_tile_is_replaced_whole_and_a_failed_write_leaves_nothing_behind() {
+        let dir = temp_dir("atomic-write");
+        let cache = DiskCache::new(dir.clone());
+        let tilepath = dir.join("0.pbf");
+        cache.write_tile_to_file(&tilepath, b"old").await.unwrap();
+        let reader = std::fs::File::open(&tilepath).unwrap();
+
+        cache.write_tile_to_file(&tilepath, b"new").await.unwrap();
+        // Whoever was already reading keeps the complete old tile.
+        assert_eq!(std::io::read_to_string(reader).unwrap(), "old");
+        assert_eq!(std::fs::read(&tilepath).unwrap(), b"new");
+
+        // A directory in the way makes the final step fail.
+        let blocked = dir.join("1.pbf");
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        assert!(cache.write_tile_to_file(&blocked, b"new").await.is_err());
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["0.pbf", "1.pbf"]);
+
+        fs::remove_dir_all(&dir).await.ok();
+    }
+
+    #[tokio::test]
+    async fn startup_clears_flagged_layers_and_renews_their_etag() {
+        let dir = temp_dir("delete-on-start");
+        let cache = DiskCache::new(dir.clone());
+        for layer in ["cat_flagged", "cat_kept"] {
+            let tile = dir.join(layer).join("0").join("0").join("0.pbf");
+            cache.write_tile_to_file(&tile, b"tile").await.unwrap();
+        }
+        let mut flagged = make_layer("cat", "flagged", None);
+        flagged.delete_cache_on_start = Some(true);
+        let catalog = Catalog {
+            layers: vec![flagged, make_layer("cat", "kept", None)],
+        };
+
+        let wrapper = crate::cache::cachewrapper::CacheWrapper::initialize_cache(
+            None,
+            dir.clone(),
+            catalog,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert!(!dir.join("cat_flagged").exists());
+        assert!(dir.join("cat_kept").exists());
+        // Otherwise browsers keep getting 304 for the tiles just deleted.
+        assert_eq!(wrapper.get_layer_version("cat_flagged").await, 1);
+        assert_eq!(wrapper.get_layer_version("cat_kept").await, 0);
+
+        fs::remove_dir_all(&dir).await.ok();
     }
 
     #[tokio::test]

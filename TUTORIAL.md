@@ -88,6 +88,7 @@ postgres_databases:
   pool_min: 5
   pool_max: 20
   max_distinct_values: 100
+  tile_timeout_secs: 30
   default: "postgres://user:password@host:5432/database"
   # foo: "postgres://user:password@host:5432/database_foo"
 
@@ -122,6 +123,7 @@ Some notes:
 - `postgres_databases` can hold several named connections; each layer chooses which one it reads from. The `default` entry is mandatory.
 - `pool_min`/`pool_max` size the connection pool per named database. A composite or category tile queries every underlying layer in parallel, so `pool_max` needs headroom for several concurrent pans, not just one query at a time. In cluster mode, each instance opens its own pool — keep `instances × pool_max` comfortably under Postgres' `max_connections`.
 - `max_distinct_values` caps how many distinct values the layer "distinct" admin endpoint will return, and (at 3x this value) the estimated cardinality beyond which it rejects a field as too high-cardinality instead of running the full query.
+- `tile_timeout_secs` cancels a tile query that runs longer than that many seconds (default 30, `0` disables it) and answers 504, so a heavy layer can't hold every connection of the pool.
 - `database.sqlite_path` is the internal SQLite file where MVT Server stores its own configuration (users, groups, catalog, styles). The path is relative to `paths.config` and the file is created automatically on first run.
 - `database.redis_url` switches the tile cache from disk to Redis — see [Caching](#caching).
 - `paths.plugins` points to the Lua plugins directory — see [docs/plugins.md](docs/plugins.md).
@@ -170,7 +172,7 @@ The administration panel is where the whole platform is managed. It is organized
 
 ### Groups (User Roles)
 
-Groups define roles with different levels of access. Create groups and assign them permissions to control who can perform administrative tasks, publish layers, or create styles. Layers can also be restricted so that only members of certain groups can consume them.
+Groups define roles with different levels of access. Create groups and assign them permissions to control who can perform administrative tasks, publish layers, or create styles. Layers can also be restricted so that only members of certain groups can consume them, whether they use the web interface, a token or Basic Auth. Members of the "admin" group can see every layer.
 
 ### Users
 
@@ -436,7 +438,7 @@ Returns the TileJSON document for that layer:
 **Notes:**
 - `name` comes from the layer's alias (falling back to its name); `description` from the layer's description.
 - Each entry in `fields` is described by its PostgreSQL column comment when one is set (`COMMENT ON COLUMN ...`), otherwise by its type name.
-- Access control mirrors the tile endpoint: only published layers are served, and group-restricted layers require authentication (404 / 403 otherwise).
+- Access control mirrors the tile endpoint: only published layers are served, and group-restricted layers require a user in one of their groups (404 / 403 otherwise).
 - Behind a proxy or load balancer, set `server.public_url` (see [Configuration](#configuration)) so the URLs in the document use your public domain.
 
 ---

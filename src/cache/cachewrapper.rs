@@ -48,14 +48,14 @@ impl CacheWrapper {
         if let Some(redis_conn) = redis_conn
             && !redis_conn.is_empty()
         {
-            let redis_cache = RedisCache::new(redis_conn).await?;
-            redis_cache.delete_cache(catalog.clone()).await?;
-            return Ok(CacheWrapper::new_redis(redis_cache));
+            let wrapper = CacheWrapper::new_redis(RedisCache::new(redis_conn).await?);
+            wrapper.delete_cache(catalog).await?;
+            return Ok(wrapper);
         }
 
-        let disk_cache = DiskCache::new(disk_cache_dir);
-        disk_cache.delete_cache_dir(catalog).await;
-        Ok(CacheWrapper::new_disk(disk_cache))
+        let wrapper = CacheWrapper::new_disk(DiskCache::new(disk_cache_dir));
+        wrapper.delete_cache(catalog).await?;
+        Ok(wrapper)
     }
 
     pub fn cache_dir(&self) -> PathBuf {
