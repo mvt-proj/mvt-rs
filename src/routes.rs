@@ -842,6 +842,61 @@ mod tests {
         assert_ne!(changed.status_code, Some(StatusCode::NOT_MODIFIED));
     }
 
+    // Browsers refuse module scripts and SVG icons with the wrong type.
+    #[tokio::test]
+    async fn vendored_libraries_are_served_with_their_type() {
+        for (path, expected) in [
+            ("maplibre-gl/maplibre-gl.mjs", "javascript"),
+            ("maplibre-gl/maplibre-gl-worker.mjs", "javascript"),
+            ("maplibre-gl/maplibre-gl.css", "css"),
+            ("maplibre-gl-style-spec/style-spec.min.mjs", "javascript"),
+            ("jsoneditor/jsoneditor.min.js", "javascript"),
+            ("jsoneditor/jsoneditor.min.css", "css"),
+            ("jsoneditor/img/jsoneditor-icons.svg", "svg"),
+            ("chart.js/chart.umd.min.js", "javascript"),
+            ("highlight.js/highlight.min.js", "javascript"),
+            ("highlight.js/github-dark.min.css", "css"),
+        ] {
+            let res = static_response(&format!("vendor/{path}"), None).await;
+            assert_eq!(res.status_code, Some(StatusCode::OK), "{path}");
+            let content_type = header(&res, "content-type");
+            assert!(content_type.contains(expected), "{path}: {content_type}");
+        }
+    }
+
+    // The server's own pages must work without internet access.
+    #[test]
+    fn pages_load_no_code_from_other_hosts() {
+        fn visit(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("vendor") {
+                        visit(&path, found);
+                    }
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for line in text.lines() {
+                    let loads_code = line.contains("<script")
+                        || line.contains("<link")
+                        || line.trim_start().starts_with("import ");
+                    if loads_code && (line.contains("https://") || line.contains("http://")) {
+                        let line: String = line.trim().chars().take(120).collect();
+                        found.push(format!("{}: {line}", path.display()));
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut found = Vec::new();
+        visit(&root.join("templates"), &mut found);
+        visit(&root.join("static/js"), &mut found);
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     // nginx doesn't cache a response that carries `Set-Cookie`.
     #[tokio::test]
     async fn tile_responses_carry_no_session_cookie() {

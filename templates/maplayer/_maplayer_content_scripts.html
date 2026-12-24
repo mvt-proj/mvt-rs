@@ -1,4 +1,6 @@
-<script>
+<script type="module">
+  import * as maplibregl from '/static/vendor/maplibre-gl/maplibre-gl.mjs';
+
   var protocol = window.location.protocol;
   var host = window.location.hostname;
   var port = window.location.port;
@@ -52,6 +54,10 @@
     center: [0, 0],
     zoom: 1
   });
+
+  // Module variables are not global; pages embedding this one in an iframe
+  // read `contentWindow.map` to resize it.
+  window.map = map;
 
   let zoomLevelElement = document.getElementById('zoom-level');
   zoomLevelElement.innerText = 1;

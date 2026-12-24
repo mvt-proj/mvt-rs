@@ -10,11 +10,17 @@
   }
 </style>
 
-<script>
+<script type="module">
+  import * as maplibregl from '/static/vendor/maplibre-gl/maplibre-gl.mjs';
+
   let map = new maplibregl.Map({
     container: 'map',
     style: JSON.parse('{{ resolved_style_json|safe }}')
   });
+
+  // Module variables are not global; pages embedding this one in an iframe
+  // read `contentWindow.map` to resize it.
+  window.map = map;
 
   let zoomLevelElement = document.getElementById('zoom-level');
   let centerElement = document.getElementById('center');

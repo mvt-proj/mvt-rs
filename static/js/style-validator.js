@@ -4,10 +4,10 @@
 // with detail.editor = JSONEditor instance) once, and `style-editor-changed`
 // on every edit. This module listens, validates (debounced) and renders into
 // #styleLintPanel. Spec errors only warn — saving is never blocked here.
-// If the CDN import fails the module never executes and the editor keeps
+// If the import fails the module never executes and the editor keeps
 // working without lint feedback.
 
-import { validateStyleMin, latest } from 'https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-style-spec@25.0.2/dist/index.mjs';
+import { validateStyleMin, latest } from '/static/vendor/maplibre-gl-style-spec/style-spec.min.mjs';
 
 const DUMMY_SOURCE = '__mvt_dummy_source__';
 const DUMMY_GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
