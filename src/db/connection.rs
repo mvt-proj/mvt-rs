@@ -31,6 +31,14 @@ impl DbRegistry {
         Ok(Self { pools: db_pools })
     }
 
+    /// Without databases, for tests that never reach PostgreSQL.
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self {
+            pools: HashMap::new(),
+        }
+    }
+
     pub fn get_pool(&self, name: &str) -> Option<&PgPool> {
         self.pools.get(name)
     }

@@ -57,13 +57,10 @@ impl Handler for LoginAs {
     }
 }
 
-/// Wraps `routes` with a real session holding `user_id`. The global `Auth`
-/// knows the users `admin`, `metadata` and `viewer`; any other id behaves
-/// like a user deleted while their session was still alive. The applications
-/// are those of `VIEWER_TOKEN` and `EXPIRED_TOKEN`.
-pub fn service_with_session(user_id: Option<&'static str>, routes: Router) -> Service {
+/// Fills the global `Auth`, once for all the tests.
+pub fn ensure_auth() {
     let _ = crate::AUTH.set(RwLock::new(Auth {
-        groups: vec![],
+        groups: user("", "users").groups,
         users: vec![
             user("admin", "admin"),
             user("metadata", "admin_metadata"),
@@ -75,6 +72,14 @@ pub fn service_with_session(user_id: Option<&'static str>, routes: Router) -> Se
         ],
         config_dir: String::new(),
     }));
+}
+
+/// Wraps `routes` with a real session holding `user_id`. The global `Auth`
+/// knows the users `admin`, `metadata` and `viewer`; any other id behaves
+/// like a user deleted while their session was still alive. The applications
+/// are those of `VIEWER_TOKEN` and `EXPIRED_TOKEN`.
+pub fn service_with_session(user_id: Option<&'static str>, routes: Router) -> Service {
+    ensure_auth();
     let session = SessionHandler::builder(CookieStore::new(), &[7u8; 64])
         .build()
         .unwrap();

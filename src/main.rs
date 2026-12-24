@@ -20,6 +20,8 @@ mod error;
 mod filters;
 mod html;
 mod i18n;
+#[cfg(test)]
+mod layer_saving_tests;
 mod models;
 mod monitor;
 mod plugins;
