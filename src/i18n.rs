@@ -12,6 +12,8 @@ use unic_langid::LanguageIdentifier;
 
 const LOCALES_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/locales");
 const DEFAULT_LANG: &str = "en-US";
+/// Served for `es` and for Spanish regions without their own locale file.
+const DEFAULT_SPANISH: &str = "es-ES";
 
 type SafeBundle = FluentBundle<FluentResource, IntlLangMemoizer>;
 
@@ -119,11 +121,14 @@ impl I18n {
             .unwrap_or_default();
 
         for pref in &requested_langs {
-            if self.bundles.contains_key(pref) {
-                return pref.clone();
+            if let Some(exact) = self.bundles.keys().find(|k| k.eq_ignore_ascii_case(pref)) {
+                return exact.clone();
             }
 
             let req_base = pref.split('-').next().unwrap_or(pref);
+            if req_base.eq_ignore_ascii_case("es") && self.bundles.contains_key(DEFAULT_SPANISH) {
+                return DEFAULT_SPANISH.to_string();
+            }
             for available_key in self.bundles.keys() {
                 let available_base = available_key.split('-').next().unwrap_or(available_key);
                 if req_base.eq_ignore_ascii_case(available_base) {
@@ -242,6 +247,28 @@ mod tests {
     fn language_code_matches_the_file() {
         for lang in LANGS {
             assert_eq!(I18n::new().get_all_translations(lang)["lang-code"], lang);
+        }
+    }
+
+    // Map order changes between instances, so one instance could pass by luck.
+    #[test]
+    fn spanish_is_es_es_unless_es_ar_is_requested() {
+        for _ in 0..8 {
+            let i18n = I18n::new();
+            for (header, expected) in [
+                ("es", "es-ES"),
+                ("es-MX,es;q=0.9,en;q=0.8", "es-ES"),
+                ("es-ES", "es-ES"),
+                ("es-AR,es;q=0.9", "es-AR"),
+                ("es-ar", "es-AR"),
+                ("pt", "pt-BR"),
+                ("de", "en-US"),
+            ] {
+                let mut req = Request::new();
+                req.headers_mut()
+                    .insert("Accept-Language", header.parse().unwrap());
+                assert_eq!(i18n.resolve_lang(&req), expected, "{header}");
+            }
         }
     }
 }
