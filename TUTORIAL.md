@@ -22,6 +22,7 @@ It is an open source platform designed to publish vector maps directly from Post
    - [Tile Sources](#tile-sources)
    - [TileJSON (Service Discovery)](#tilejson-service-discovery)
    - [QGIS](#qgis)
+   - [Application Tokens](#application-tokens)
    - [Web Clients](#web-clients)
 8. [Metadata & Discovery (OGC API - Records)](#metadata--discovery-ogc-api---records)
 9. [Styling](#styling)
@@ -168,7 +169,7 @@ After logging in you land on the home page, from which the administration panel 
 
 ## The Admin Panel
 
-The administration panel is where the whole platform is managed. It is organized in six main sections:
+The administration panel is where the whole platform is managed. It is organized in these main sections:
 
 ### Groups (User Roles)
 
@@ -177,6 +178,10 @@ Groups define roles with different levels of access. Create groups and assign th
 ### Users
 
 Create and manage user accounts, and assign each user to one or more groups. Only users belonging to the "admin" group can perform administrative tasks such as managing users, groups, categories, the catalog, and styles.
+
+### Applications
+
+Give each program that reads restricted layers its own token, with its own groups and expiry date — covered in [Application Tokens](#application-tokens).
 
 ### Categories
 
@@ -461,6 +466,44 @@ Returns the TileJSON document for that layer:
 ![QGis Connetion](docs/qgis_connection.png)
 
 ![QGIS Render](docs/qgis_render.png)
+
+### Application Tokens
+
+A program that reads layers restricted to groups — a web viewer, QGIS, a script — can use its own token instead of a user's password. In **Applications** (`/admin/applications`), create one entry per program: you choose its name, the groups whose layers it can read and, optionally, the last day it works (UTC).
+
+The token is shown **once**, right after creating it; the server only keeps its hash. If you lose it, create another application and revoke the old one. Editing an application never changes its token.
+
+Send it in the `Authorization` header of tile, TileJSON and metadata requests:
+
+```bash
+curl -H "Authorization: Bearer mvt_..." \
+  "http://127.0.0.1:5887/services/tiles/category:layer_name/12/1382/2468.pbf" -o tile.pbf
+```
+
+In MapLibre GL JS, add the header only to requests for your own server:
+
+```js
+const map = new maplibregl.Map({
+  // ...
+  transformRequest: (url) =>
+    url.startsWith("https://tiles.example.com/services/")
+      ? { url, headers: { Authorization: "Bearer mvt_..." } }
+      : { url }
+});
+```
+
+In QGIS, open the **Authentication** section of the vector tiles connection, create a configuration of type **API Header**, and add a header named `Authorization` with the value `Bearer mvt_...`. Older versions of QGIS may not offer that type.
+
+What to keep in mind:
+
+- A token only reads. It never opens the admin panel or `/api/admin`, and the `admin` and `admin_metadata` groups cannot be chosen.
+- An unknown, expired or revoked token counts as an anonymous request: public layers still work and restricted ones answer 403.
+- A token inside a web page is visible to whoever opens the page. There it limits what can be read and lets you cut it off, but it is not a secret. Always serve it over HTTPS.
+- After revoking a token, browsers keep the tiles they already have until the layer's `max_cache_age` (1 hour by default). In a cluster, the other instances accept it until their next sync.
+
+The same operations are available to administrators in the JSON API: `GET` and `POST /api/admin/applications`, `PUT` and `DELETE /api/admin/applications/{id}`. The body has `name`, `description`, `groups` (names) and `expires_on` (`YYYY-MM-DD`); a `PUT` replaces all of them, so leaving out `expires_on` removes the expiry date.
+
+---
 
 ### Web Clients
 

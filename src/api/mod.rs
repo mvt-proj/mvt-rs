@@ -1,3 +1,4 @@
+pub mod applications;
 pub mod catalog;
 pub mod categories;
 pub mod database;

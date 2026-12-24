@@ -74,6 +74,13 @@ pub fn get_cluster_secret() -> &'static str {
     CLUSTER_SECRET.get().map(|s| s.as_str()).unwrap_or("")
 }
 
+static CLUSTER_OWNER: OnceLock<bool> = OnceLock::new();
+/// Whether other instances (`client`) take their configuration from this one.
+#[inline]
+pub fn is_cluster_owner() -> bool {
+    CLUSTER_OWNER.get().copied().unwrap_or(false)
+}
+
 static CONFIG_DIR: OnceLock<String> = OnceLock::new();
 #[inline]
 pub fn get_config_dir() -> &'static str {
@@ -268,6 +275,7 @@ async fn main() -> AppResult<()> {
 
     CONFIG_DIR.set(settings.paths.config.clone()).unwrap();
     PUBLIC_URL.set(settings.server.public_url.clone()).unwrap();
+    CLUSTER_OWNER.set(settings.cluster.mode == "owner").unwrap();
 
     // In clustered owner/shared modes, defer cache invalidation so every peer
     // reloads the edited config (within its watch interval) before the shared
@@ -415,6 +423,11 @@ async fn main() -> AppResult<()> {
         }
     }
 
+    // A `client` instance has no config database to store them in.
+    if let Some(pool) = SQLITE_CONF.get() {
+        auth::last_use::start(pool);
+    }
+
     // Periodically sweeps expired tiles off disk in the background so a
     // request never blocks on deleting stale files (see `DiskCache::get_cache`).
     // A no-op when the cache backend is Redis or disabled.
@@ -444,6 +457,12 @@ async fn main() -> AppResult<()> {
     server
         .serve(routes::app_router(&settings, i18n_service))
         .await;
+
+    if let Some(pool) = SQLITE_CONF.get()
+        && let Err(e) = auth::last_use::flush(pool).await
+    {
+        tracing::warn!(error = %e, "Could not store the last use of the applications");
+    }
 
     Ok(())
 }

@@ -1,3 +1,4 @@
+use super::applications::Application;
 use super::models::{
     Auth, Group, JwtClaims, User, count_group_references, refresh_group_references,
     resolve_updated_password,
@@ -23,6 +24,7 @@ fn create_test_auth() -> Auth {
             },
         ],
         users: vec![],
+        applications: vec![],
         config_dir: "/tmp/test".to_string(),
     }
 }
@@ -129,7 +131,10 @@ fn test_count_group_references_none() {
         vec![other_group.clone()],
     )];
     let layers = vec![test_layer("l1", Some(vec![other_group]))];
-    assert_eq!(count_group_references("target", &users, &layers), (0, 0));
+    assert_eq!(
+        count_group_references("target", &users, &layers, &[]),
+        (0, 0, 0)
+    );
 }
 
 #[test]
@@ -160,12 +165,32 @@ fn test_count_group_references_counts_users_and_layers() {
         test_layer("l1", Some(vec![target_group])),
         test_layer("l2", None),
     ];
-    assert_eq!(count_group_references("target", &users, &layers), (2, 1));
+    let applications = vec![
+        test_application(vec![group("target", "target"), group("other", "other")]),
+        test_application(vec![group("other", "other")]),
+    ];
+    assert_eq!(
+        count_group_references("target", &users, &layers, &applications),
+        (2, 1, 1)
+    );
 }
 
 #[test]
 fn test_count_group_references_empty_input() {
-    assert_eq!(count_group_references("target", &[], &[]), (0, 0));
+    assert_eq!(count_group_references("target", &[], &[], &[]), (0, 0, 0));
+}
+
+fn test_application(groups: Vec<Group>) -> Application {
+    Application {
+        id: "app".to_string(),
+        name: "Viewer".to_string(),
+        description: String::new(),
+        token_hash: String::new(),
+        token_hint: String::new(),
+        groups,
+        created_at: 0,
+        expires_at: None,
+    }
 }
 
 fn group(id: &str, name: &str) -> Group {
@@ -187,18 +212,20 @@ fn test_refresh_group_references_renames_copies_in_users_and_layers() {
         vec![group("target", "prueba"), group("other", "other")],
     )];
     let mut layers = vec![test_layer("l1", Some(vec![group("target", "prueba")]))];
+    let mut applications = vec![test_application(vec![group("target", "prueba")])];
     let renamed = Group {
         id: "target".to_string(),
         name: "agro".to_string(),
         description: "Agro".to_string(),
     };
 
-    refresh_group_references(&renamed, &mut users, &mut layers);
+    refresh_group_references(&renamed, &mut users, &mut layers, &mut applications);
 
     assert_eq!(users[0].groups[0].name, "agro");
     assert_eq!(users[0].groups[0].description, "Agro");
     assert_eq!(users[0].groups[1].name, "other");
     assert_eq!(layers[0].groups.as_ref().unwrap()[0].name, "agro");
+    assert_eq!(applications[0].groups[0].name, "agro");
 }
 
 #[test]
@@ -216,11 +243,18 @@ fn test_refresh_group_references_leaves_unrelated_and_groupless_entries_alone() 
         test_layer("l2", Some(vec![group("other", "other")])),
     ];
 
-    refresh_group_references(&group("target", "agro"), &mut users, &mut layers);
+    let mut applications = vec![test_application(vec![group("other", "other")])];
+    refresh_group_references(
+        &group("target", "agro"),
+        &mut users,
+        &mut layers,
+        &mut applications,
+    );
 
     assert_eq!(users[0].groups[0].name, "other");
     assert!(layers[0].groups.is_none());
     assert_eq!(layers[1].groups.as_ref().unwrap()[0].name, "other");
+    assert_eq!(applications[0].groups[0].name, "other");
 }
 
 #[test]
@@ -681,4 +715,81 @@ fn a_failed_basic_check_is_never_remembered() {
     assert!(!auth.validate_user("failing", "wrong"));
     assert!(!recently_verified(&hash, "wrong"));
     assert!(!auth.validate_user("failing", "wrong"));
+}
+
+/// What the access functions answer for a layer restricted to `layer_group`
+/// (public if empty): whether it is visible, and the identity plugins receive.
+async fn access(
+    session: Option<&'static str>,
+    token: &str,
+    layer_group: &'static str,
+) -> (bool, Option<String>, Option<Vec<String>>) {
+    use crate::services::utils::{get_request_user, validate_user_groups};
+    use salvo::prelude::*;
+    use salvo::test::{ResponseExt, TestClient};
+
+    struct Probe(&'static str);
+    #[async_trait]
+    impl Handler for Probe {
+        async fn handle(
+            &self,
+            req: &mut Request,
+            depot: &mut Depot,
+            res: &mut Response,
+            _ctrl: &mut FlowCtrl,
+        ) {
+            let groups = (!self.0.is_empty()).then(|| vec![group(self.0, self.0)]);
+            let visible = validate_user_groups(req, &test_layer("l", groups), depot)
+                .await
+                .unwrap();
+            let (user, groups) = get_request_user(req, depot).await;
+            res.render(Json((visible, user, groups)));
+        }
+    }
+
+    let _ = crate::JWT_SECRET.set("test-only-secret-not-used-in-prod".to_string());
+    let service =
+        super::test_support::service_with_session(session, Router::new().get(Probe(layer_group)));
+    TestClient::get("http://127.0.0.1:5800/")
+        .bearer_auth(token)
+        .send(&service)
+        .await
+        .take_json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_application_token_opens_only_the_layers_of_its_groups() {
+    use super::test_support::VIEWER_TOKEN;
+    let identity = (
+        Some("app:Viewer".to_string()),
+        Some(vec!["users".to_string()]),
+    );
+    for (layer_group, visible) in [
+        ("users", true),
+        ("", true),
+        ("works", false),
+        ("admin", false),
+    ] {
+        assert_eq!(
+            access(None, VIEWER_TOKEN, layer_group).await,
+            (visible, identity.0.clone(), identity.1.clone()),
+            "{layer_group}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unknown_and_expired_application_tokens_are_anonymous() {
+    for token in ["mvt_unknown", "mvt_", super::test_support::EXPIRED_TOKEN] {
+        assert_eq!(access(None, token, "users").await, (false, None, None));
+        assert_eq!(access(None, token, "").await, (true, None, None));
+    }
+}
+
+#[tokio::test]
+async fn a_session_still_opens_what_the_application_token_does_not() {
+    let (visible, ..) = access(Some("admin"), super::test_support::VIEWER_TOKEN, "works").await;
+    assert!(visible);
 }

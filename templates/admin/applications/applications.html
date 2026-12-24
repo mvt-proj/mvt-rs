@@ -1,0 +1,100 @@
+{% extends "admin/layout_admin.html" %} {% block admin_content %}
+<h1 class="title text-center mb-6">{{ base.translate["applications"] }}</h1>
+
+<div class="flex items-center justify-between gap-3 mb-4">
+  <p class="text-sm text-zinc-500 dark:text-zinc-400">{{ base.translate["app-intro"] }}</p>
+  <a href="/admin/applications/new" class="button gap-2 shrink-0">
+    <i class="fas fa-plus"></i>
+    <span>{{ base.translate["add-application"] }}</span>
+  </a>
+</div>
+
+{% if applications.is_empty() %}
+<div class="empty-state">
+  <i class="fas fa-key text-5xl mb-4"></i>
+  <p class="subtitle mb-1">{{ base.translate["no-applications-found"] }}</p>
+</div>
+{% else %}
+<div class="overflow-auto rounded-lg">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ base.translate["name"] }}</th>
+        <th scope="col">{{ base.translate["app-token"] }}</th>
+        <th scope="col">{{ base.translate["groups"] }}</th>
+        <th scope="col">{{ base.translate["app-expires-on"] }}</th>
+        <th scope="col">{{ base.translate["app-last-use"] }}</th>
+        <th scope="col" class="w-12"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for app in applications %}
+      <tr>
+        <td>
+          <span class="font-semibold">{{ app.name }}</span>
+          <span class="block text-xs text-zinc-500 dark:text-zinc-400">{{ app.description }}</span>
+        </td>
+        <td><code>{{ app.token_hint }}…</code></td>
+        <td>{% for group in app.groups %}{{ group.name }}{% if !loop.last %} | {% endif %}{% endfor %}</td>
+        <td>
+          {% if let Some(date) = app.expires_on %}{{ date }}{% else %}{{ base.translate["app-never-expires"] }}{% endif %}
+          {% if app.expired %}<span class="block text-xs text-red-600 dark:text-red-300">{{ base.translate["app-expired"] }}</span>{% endif %}
+        </td>
+        <td>{% if let Some(time) = app.last_used_at %}<time datetime="{{ time }}" data-local-time>{{ time }}</time>{% else %}{{ base.translate["app-never-used"] }}{% endif %}</td>
+        <td class="text-right relative">
+          <div class="flex justify-end">
+            <div class="relative" data-dropdown="{{ app.id }}">
+              <button
+                type="button"
+                class="flex items-center justify-center w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-600 transition-colors"
+                onclick='toggleDropdown("{{ app.id }}")'
+                aria-haspopup="true"
+                aria-expanded="false"
+              >
+                <i class="fas fa-ellipsis-h"></i>
+              </button>
+              <div
+                id="dropdown-menu-{{ app.id }}"
+                class="hidden absolute right-0 mt-2 w-48 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg text-sm z-50"
+                role="menu"
+                aria-label="{{ base.translate["actions"] }}"
+              >
+                <ul class="py-1">
+                  <li>
+                    <a
+                      class="flex w-full items-center px-3 py-2 gap-2 hover:bg-zinc-50 dark:hover:bg-zinc-700 transition-colors"
+                      href="/admin/applications/edit/{{ app.id }}"
+                      role="menuitem"
+                      onclick='closeDropdown("{{ app.id }}")'
+                    >
+                      <i class="fas fa-pen w-4 text-center"></i>
+                      <span>{{ base.translate["edit"] }}</span>
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      class="flex w-full items-center px-3 py-2 gap-2 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 transition-colors"
+                      href="#" data-delete-url="/admin/applications/delete/{{ app.id }}"
+                      role="menuitem"
+                      onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, {{ base.translate["confirm-revoke-application"]|json }}); closeDropdown('{{ app.id }}');"
+                    >
+                      <i class="fas fa-trash w-4 text-center"></i>
+                      <span>{{ base.translate["app-revoke"] }}</span>
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if has_clients %}
+<p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["app-client-uses"] }}</p>
+{% endif %}
+{% endif %}
+{% include "admin/monitor/_local_time.html" %}
+{% endblock %}

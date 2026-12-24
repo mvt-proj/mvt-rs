@@ -9,6 +9,7 @@ authors = ["Jose Jachuf <jjachuf@gmail.com>"]
 [dependencies]
 moka = { version = "0.12", features = ["future", "sync"] }
 sha2 = "0.11"
+getrandom = "0.4"
 uuid = { version = "1.29", features = ["v4", "fast-rng"] }
 bytes = "1.12"
 argon2 = "0.6"

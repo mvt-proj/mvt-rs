@@ -2696,6 +2696,7 @@ dependencies = [
  "fluent-bundle",
  "fluent-syntax",
  "futures",
+ "getrandom 0.4.4",
  "html-escape",
  "include_dir",
  "intl-memoizer",

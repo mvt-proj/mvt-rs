@@ -94,6 +94,8 @@ MVT_CLUSTER__CONFIG_WATCH_INTERVAL_SECS=10
   and refreshes within one interval.
 - No `owner_url` or `shared_secret` is required in this mode.
 - The propagation delay is at most `config_watch_interval_secs` seconds.
+- This also applies to application tokens: a revoked one works on the other instances
+  until they refresh.
 
 ---
 
@@ -169,6 +171,10 @@ Client instances mount a reduced router: tiles, styles, legends, assets, and the
 health endpoint. The admin panel, write API (`/api/admin/...`), and `/internal` are
 absent. Your load balancer must route write traffic exclusively to the owner (see
 [Load balancer](#load-balancer-nginx) below).
+
+Clients accept application tokens, but having no database they cannot record when each
+one was last used. The "last use" in the owner's panel only covers what the owner serves.
+A revoked token works on a client until its next sync.
 
 ---
 

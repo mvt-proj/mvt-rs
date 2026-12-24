@@ -1,0 +1,36 @@
+{% if let Some(error) = form.error %}
+{% include "_drop_pending_toast.html" %}
+<p class="mb-4 text-red-600 dark:text-red-300" role="alert">{{ base.translate[*error] }}</p>
+{% endif %}
+<div class="mb-4">
+  <label class="label" for="name">{{ base.translate["name"] }}</label>
+  <div class="mt-1">
+    <input class="input" id="name" name="name" type="text" value="{{ form.name }}" required />
+  </div>
+</div>
+<div class="mb-4">
+  <label class="label" for="description">{{ base.translate["description"] }}</label>
+  <div class="mt-1">
+    <input class="input" id="description" name="description" type="text" value="{{ form.description }}" />
+  </div>
+</div>
+<div class="mb-4">
+  <label class="label" for="groups">{{ base.translate["groups"] }}</label>
+  <div class="mt-1">
+    <div class="select">
+      <select name="groups" id="groups" multiple size="8" required>
+        {% for (name, selected) in form.groups %}
+        <option value="{{ name }}"{% if *selected %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <p class="help is-info">{{ base.translate["app-groups-info"] }}</p>
+</div>
+<div class="mb-4">
+  <label class="label" for="expires_on">{{ base.translate["app-expires-on"] }}</label>
+  <div class="mt-1">
+    <input class="input" id="expires_on" name="expires_on" type="date" value="{{ form.expires_on }}" />
+  </div>
+  <p class="help is-info">{{ base.translate["app-expires-info"] }}</p>
+</div>

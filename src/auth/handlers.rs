@@ -257,6 +257,19 @@ mod tests {
         assert_eq!(res.status_code.unwrap(), StatusCode::FORBIDDEN);
     }
 
+    #[tokio::test]
+    async fn application_tokens_do_not_open_the_admin_api() {
+        ensure_jwt_secret();
+        for router in [protected_router(), metadata_protected_router()] {
+            let service = crate::auth::test_support::service_with_session(None, router);
+            let res = TestClient::get("http://127.0.0.1:5800/")
+                .bearer_auth(crate::auth::test_support::VIEWER_TOKEN)
+                .send(&service)
+                .await;
+            assert_eq!(res.status_code.unwrap(), StatusCode::FORBIDDEN);
+        }
+    }
+
     fn metadata_protected_router() -> Router {
         #[handler]
         async fn ok(res: &mut Response) {

@@ -22,6 +22,7 @@ Es una plataforma de código abierto diseñada para publicar mapas vectoriales d
    - [Fuentes de Tiles](#fuentes-de-tiles)
    - [TileJSON (Descubrimiento de Servicios)](#tilejson-descubrimiento-de-servicios)
    - [QGIS](#qgis)
+   - [Tokens de Aplicación](#tokens-de-aplicación)
    - [Clientes Web](#clientes-web)
 8. [Metadatos y Descubrimiento (OGC API - Records)](#metadatos-y-descubrimiento-ogc-api---records)
 9. [Estilos](#estilos)
@@ -168,7 +169,7 @@ Después de iniciar sesión llegás a la página principal, desde donde se acced
 
 ## El Panel de Administración
 
-El panel de administración es donde se gestiona toda la plataforma. Está organizado en seis secciones principales:
+El panel de administración es donde se gestiona toda la plataforma. Está organizado en estas secciones principales:
 
 ### Grupos (Roles de Usuario)
 
@@ -177,6 +178,10 @@ Los grupos definen roles con distintos niveles de acceso. Creá grupos y asignal
 ### Usuarios
 
 Creá y gestioná cuentas de usuario, y asigná cada usuario a uno o más grupos. Solo los usuarios que pertenecen al grupo "admin" pueden realizar tareas administrativas como gestionar usuarios, grupos, categorías, el catálogo y los estilos.
+
+### Aplicaciones
+
+Dale a cada programa que lee capas restringidas su propio token, con sus propios grupos y vencimiento: se explica en [Tokens de Aplicación](#tokens-de-aplicación).
 
 ### Categorías
 
@@ -461,6 +466,44 @@ Devuelve el documento TileJSON de esa capa:
 ![QGis Connetion](docs/qgis_connection.png)
 
 ![QGIS Render](docs/qgis_render.png)
+
+### Tokens de Aplicación
+
+Un programa que lee capas restringidas a grupos (un visor web, QGIS, un script) puede usar su propio token en lugar de la contraseña de un usuario. En **Aplicaciones** (`/admin/applications`), creá una entrada por programa: vos elegís el nombre, los grupos cuyas capas puede leer y, si querés, el último día en que funciona (UTC).
+
+El token se muestra **una sola vez**, al crearlo; el servidor solo guarda su hash. Si lo perdés, creá otra aplicación y revocá la anterior. Editar una aplicación nunca cambia su token.
+
+Envialo en la cabecera `Authorization` de los pedidos de tiles, TileJSON y metadatos:
+
+```bash
+curl -H "Authorization: Bearer mvt_..." \
+  "http://127.0.0.1:5887/services/tiles/category:layer_name/12/1382/2468.pbf" -o tile.pbf
+```
+
+En MapLibre GL JS, agregá la cabecera solo a los pedidos a tu propio servidor:
+
+```js
+const map = new maplibregl.Map({
+  // ...
+  transformRequest: (url) =>
+    url.startsWith("https://tiles.example.com/services/")
+      ? { url, headers: { Authorization: "Bearer mvt_..." } }
+      : { url }
+});
+```
+
+En QGIS, abrí la sección **Autenticación** de la conexión de teselas vectoriales, creá una configuración de tipo **API Header** y agregá una cabecera llamada `Authorization` con el valor `Bearer mvt_...`. Es posible que las versiones más viejas de QGIS no ofrezcan ese tipo.
+
+A tener en cuenta:
+
+- Un token solo lee. Nunca abre el panel de administración ni `/api/admin`, y los grupos `admin` y `admin_metadata` no se pueden elegir.
+- Un token desconocido, vencido o revocado cuenta como un pedido anónimo: las capas públicas siguen funcionando y las restringidas responden 403.
+- Un token dentro de una página web queda a la vista de quien la abra. Ahí limita lo que se puede leer y te permite cortarlo, pero no es un secreto. Servilo siempre por HTTPS.
+- Después de revocar un token, los navegadores conservan los tiles que ya tienen hasta que se cumple el `max_cache_age` de la capa (1 hora por defecto). En un clúster, las demás instancias lo aceptan hasta su próxima sincronización.
+
+Los administradores tienen las mismas operaciones en la API JSON: `GET` y `POST /api/admin/applications`, `PUT` y `DELETE /api/admin/applications/{id}`. El cuerpo lleva `name`, `description`, `groups` (nombres) y `expires_on` (`YYYY-MM-DD`); un `PUT` reemplaza todo, así que omitir `expires_on` quita el vencimiento.
+
+---
 
 ### Clientes Web
 

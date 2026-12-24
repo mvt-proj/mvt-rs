@@ -30,6 +30,7 @@ src/
 ├── i18n.rs              # Fluent i18n service
 │
 ├── api/                 # JSON REST API handlers
+│   ├── applications.rs  # Admin CRUD for application tokens
 │   ├── catalog.rs       # GET/POST /api/catalog/layer
 │   ├── users.rs         # POST /api/users/login, GET/POST /api/admin/users
 │   ├── database.rs      # GET /api/admin/database/...
@@ -38,6 +39,8 @@ src/
 │
 ├── auth/
 │   ├── models.rs        # Auth, User, Group structs + login/password logic
+│   ├── applications.rs  # Per-application read-only tokens (mvt_...), group-limited
+│   ├── last_use.rs      # Buffers each token's last use, flushed to SQLite every minute
 │   ├── handlers.rs      # session_auth_handler, validate_token, jwt_auth_handler
 │   └── utils.rs         # Basic auth decoding
 │
@@ -55,7 +58,7 @@ src/
 │   ├── settings.rs      # Settings struct (YAML + env vars via config crate)
 │   ├── db.rs            # SQLite init for config storage
 │   ├── system_settings.rs  # Singleton settings row (e.g. plugins_version for hot-reload)
-│   └── {users,groups,categories,layers,styles,metadata}.rs  # CRUD for SQLite config tables
+│   └── {users,groups,applications,categories,layers,styles,metadata}.rs  # CRUD for SQLite config tables
 │
 ├── db/
 │   ├── connection.rs    # DbRegistry — manages named PgPool instances

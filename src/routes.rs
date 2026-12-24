@@ -223,6 +223,18 @@ fn build_admin_groups_routes() -> Router {
         .push(Router::with_path("delete/{id}").post(html::admin::groups::delete_group))
 }
 
+fn build_admin_applications_routes() -> Router {
+    use html::admin::applications;
+    Router::with_path("applications")
+        .hoop(auth::require_user_admin)
+        .get(applications::list_applications)
+        .push(Router::with_path("new").get(applications::new_application_page))
+        .push(Router::with_path("create").post(applications::create_application))
+        .push(Router::with_path("edit/{id}").get(applications::edit_application_page))
+        .push(Router::with_path("update").post(applications::update_application))
+        .push(Router::with_path("delete/{id}").post(applications::revoke_application))
+}
+
 /// Metadata is keyed by `layer_id` (1:1 with a `Layer`, design decision #1),
 /// not a freestanding entity id — `new`/`edit` both take `{layer_id}`; see
 /// `html::admin::metadata` for how the two pages redirect into each other
@@ -299,6 +311,7 @@ fn build_admin_routes() -> Router {
         .push(build_admin_categories_routes())
         .push(build_admin_styles_routes())
         .push(build_admin_groups_routes())
+        .push(build_admin_applications_routes())
         .push(build_admin_metadata_routes())
         .push(build_admin_catalog_routes())
         .push(build_admin_database_routes())
@@ -336,6 +349,17 @@ fn build_api_groups_routes() -> Router {
             Router::with_path("{id}")
                 .put(api::groups::update)
                 .delete(api::groups::delete),
+        )
+}
+
+fn build_api_applications_routes() -> Router {
+    Router::with_path("applications")
+        .get(api::applications::list)
+        .post(api::applications::create)
+        .push(
+            Router::with_path("{id}")
+                .put(api::applications::update)
+                .delete(api::applications::delete),
         )
 }
 
@@ -420,6 +444,7 @@ fn build_api_routes() -> Router {
                 .hoop(auth::require_api_admin)
                 .push(build_api_users_routes())
                 .push(build_api_groups_routes())
+                .push(build_api_applications_routes())
                 .push(build_api_categories_routes())
                 .push(build_api_styles_routes())
                 .push(build_api_database_routes())
@@ -721,6 +746,31 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn applications_api_requires_an_admin_jwt() {
+        use salvo::http::Method;
+        let _ = crate::JWT_SECRET.set("test-only-secret-not-used-in-prod".to_string());
+        let service = auth::test_support::service_with_session(Some("admin"), build_api_routes());
+        for (method, path) in [
+            (Method::GET, "/api/admin/applications"),
+            (Method::POST, "/api/admin/applications"),
+            (Method::PUT, "/api/admin/applications/x"),
+            (Method::DELETE, "/api/admin/applications/x"),
+        ] {
+            let url = format!("http://127.0.0.1:5800{path}");
+            let res = salvo::test::RequestBuilder::new(url, method.clone())
+                .bearer_auth(auth::test_support::VIEWER_TOKEN)
+                .send(&service)
+                .await;
+            // Any other status means the route is missing or unprotected.
+            assert_eq!(
+                res.status_code.unwrap(),
+                StatusCode::FORBIDDEN,
+                "{method} {path}"
+            );
+        }
+    }
+
     async fn admin_request(
         user_id: &'static str,
         method: salvo::http::Method,
@@ -742,6 +792,9 @@ mod tests {
     async fn plugins_database_and_monitor_sections_are_admin_only() {
         for path in [
             "/admin/plugins",
+            "/admin/applications",
+            "/admin/applications/new",
+            "/admin/applications/edit/x",
             "/admin/database/schemas",
             "/admin/health/layers",
             "/admin/monitor/dashboard",
@@ -766,6 +819,7 @@ mod tests {
             "/admin/categories/delete/x",
             "/admin/styles/delete/x",
             "/admin/groups/delete/x",
+            "/admin/applications/delete/x",
             "/admin/metadata/delete/x",
             "/admin/catalog/layers/delete/x",
             "/admin/catalog/layers/swichpublished/x",

@@ -1,11 +1,14 @@
 use regex::Regex;
 use salvo::{Depot, Request};
 use std::sync::OnceLock;
+use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::{
     auth::{
-        JwtClaims,
+        Application, Group, JwtClaims,
+        applications::TOKEN_PREFIX,
+        last_use,
         models::{Auth, User},
     },
     error::{AppError, AppResult},
@@ -242,25 +245,69 @@ pub fn validate_filter(filter: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// User named by an `Authorization` header (Bearer JWT or Basic), if valid.
-fn user_from_authorization<'a>(auth: &'a Auth, authorization: &str) -> AppResult<Option<&'a User>> {
-    let Some(token) = authorization.strip_prefix("Bearer ") else {
-        return if authorization.is_empty() {
-            Ok(None)
-        } else {
-            auth.get_user_by_authorization(authorization)
+/// Who an `Authorization` header belongs to.
+enum Requester<'a> {
+    User(&'a User),
+    Application(&'a Application),
+}
+
+impl Requester<'_> {
+    /// Name and group names, as Lua plugins receive them.
+    fn identity(&self) -> (Option<String>, Option<Vec<String>>) {
+        match self {
+            Self::User(user) => (
+                Some(user.username.clone()),
+                Some(user.groups_as_vec_string()),
+            ),
+            Self::Application(application) => (
+                Some(application.requester_name()),
+                Some(application.group_names()),
+            ),
+        }
+    }
+
+    /// Whether a layer restricted to `groups` is visible. Administrators see
+    /// every layer; an application is never one.
+    fn may_see(&self, groups: &[Group]) -> bool {
+        let own = match self {
+            Self::User(user) if user.is_admin() => return true,
+            Self::User(user) => &user.groups,
+            Self::Application(application) => &application.groups,
         };
+        own.iter()
+            .any(|group| groups.iter().any(|g| g.id == group.id))
+    }
+}
+
+/// Requester named by an `Authorization` header (application token, JWT or
+/// Basic), if valid.
+fn requester_from_authorization<'a>(
+    auth: &'a Auth,
+    authorization: &str,
+) -> AppResult<Option<Requester<'a>>> {
+    if authorization.is_empty() {
+        return Ok(None);
+    }
+    let Some(token) = authorization.strip_prefix("Bearer ").map(str::trim) else {
+        let user = auth.get_user_by_authorization(authorization)?;
+        return Ok(user.map(Requester::User));
     };
+    if token.starts_with(TOKEN_PREFIX) {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let application = auth.application_by_token(token, now);
+        if let Some(application) = application {
+            last_use::record(&application.id, now);
+        }
+        return Ok(application.map(Requester::Application));
+    }
     let claims = jsonwebtoken::DecodingKey::from_secret(get_jwt_secret().as_bytes())
         .and_then(|key| {
-            jsonwebtoken::decode::<JwtClaims>(
-                token.trim(),
-                &key,
-                &jsonwebtoken::Validation::default(),
-            )
+            jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default())
         })
         .ok();
-    Ok(claims.and_then(|data| auth.get_user_by_id(&data.claims.id)))
+    Ok(claims
+        .and_then(|data| auth.get_user_by_id(&data.claims.id))
+        .map(Requester::User))
 }
 
 fn authorization_header(req: &Request) -> &str {
@@ -270,27 +317,24 @@ fn authorization_header(req: &Request) -> &str {
         .unwrap_or("")
 }
 
-/// Extracts the authenticated user's username and group names from the request.
-/// Returns (None, None) when the request is unauthenticated.
+/// Name and group names of whoever makes the request: a user, or an
+/// application as `app:<name>`. (None, None) when it is unauthenticated.
 pub async fn get_request_user(
     req: &Request,
     depot: &mut salvo::Depot,
 ) -> (Option<String>, Option<Vec<String>>) {
-    let identity = |user: &User| {
-        (
-            Some(user.username.clone()),
-            Some(user.groups_as_vec_string()),
-        )
-    };
     {
         let auth = get_auth().await.read().await;
-        if let Ok(Some(user)) = user_from_authorization(&auth, authorization_header(req)) {
-            return identity(user);
+        if let Ok(Some(requester)) = requester_from_authorization(&auth, authorization_header(req))
+        {
+            return requester.identity();
         }
     }
 
     let (_, user) = get_session_data(depot).await;
-    user.as_ref().map(identity).unwrap_or_default()
+    user.as_ref()
+        .map(|user| Requester::User(user).identity())
+        .unwrap_or_default()
 }
 
 /// Whether the requester may see `layer`: anyone if it has no groups,
@@ -304,22 +348,19 @@ pub async fn validate_user_groups(
     if groups.is_empty() {
         return Ok(true);
     }
-    let may_see = |user: &User| {
-        user.is_admin()
-            || user
-                .groups
-                .iter()
-                .any(|group| groups.iter().any(|g| g.id == group.id))
-    };
     {
         let auth = get_auth().await.read().await;
-        if user_from_authorization(&auth, authorization_header(req))?.is_some_and(may_see) {
+        if requester_from_authorization(&auth, authorization_header(req))?
+            .is_some_and(|requester| requester.may_see(groups))
+        {
             return Ok(true);
         }
     }
 
     let (_, user) = get_session_data(depot).await;
-    Ok(user.as_ref().is_some_and(may_see))
+    Ok(user
+        .as_ref()
+        .is_some_and(|user| Requester::User(user).may_see(groups)))
 }
 
 /// Normalizes an entity name (layer, style, category, group) for use in URLs

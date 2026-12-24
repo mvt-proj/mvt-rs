@@ -6,12 +6,14 @@ use sqlx::SqlitePool;
 use time::{Duration, OffsetDateTime};
 use tracing::warn;
 
+use crate::config::applications::get_applications;
 use crate::config::groups::{create_group, delete_group, get_groups, update_group};
 use crate::config::users::{create_user, delete_user, get_users, update_user};
 use crate::error::{AppError, AppResult};
 use crate::models::catalog::Layer;
 use crate::{get_auth, get_catalog, get_jwt_secret};
 
+use super::applications::Application;
 use super::utils::{decode_basic_auth, recently_verified, remember_verified};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,13 +108,18 @@ impl Group {
             }
         }
 
-        refresh_group_references(&group, &mut auth.users, &mut []);
+        let Auth {
+            users,
+            applications,
+            ..
+        } = &mut *auth;
+        refresh_group_references(&group, users, &mut [], applications);
         drop(auth);
 
         // Taken only after the auth lock is released, as delete_group does,
         // so the two locks are never held together.
         let mut catalog = get_catalog().await.write().await;
-        refresh_group_references(&group, &mut [], &mut catalog.layers);
+        refresh_group_references(&group, &mut [], &mut catalog.layers, &mut []);
 
         Ok(group)
     }
@@ -123,11 +130,12 @@ impl Group {
         drop(catalog);
 
         let mut auth = get_auth().await.write().await;
-        let (user_count, layer_count) = count_group_references(&self.id, &auth.users, &layers);
+        let (user_count, layer_count, application_count) =
+            count_group_references(&self.id, &auth.users, &layers, &auth.applications);
 
-        if user_count > 0 || layer_count > 0 {
+        if user_count > 0 || layer_count > 0 || application_count > 0 {
             return Err(AppError::Conflict(format!(
-                "Group '{}' is in use by {user_count} user(s) and {layer_count} layer(s)",
+                "Group '{}' is in use by {user_count} user(s), {layer_count} layer(s) and {application_count} application(s)",
                 self.name
             )));
         }
@@ -149,10 +157,15 @@ impl Group {
     }
 }
 
-/// Counts how many users and layers still reference `group_id`. Pure so it
+/// Counts how many users, layers and applications still reference `group_id`. Pure so it
 /// can be unit-tested without the global `Auth`/`Catalog` state that
 /// `Group::delete_group` reads it from.
-pub fn count_group_references(group_id: &str, users: &[User], layers: &[Layer]) -> (usize, usize) {
+pub fn count_group_references(
+    group_id: &str,
+    users: &[User],
+    layers: &[Layer],
+    applications: &[Application],
+) -> (usize, usize, usize) {
     let user_count = users
         .iter()
         .filter(|user| user.groups.iter().any(|group| group.id == group_id))
@@ -166,19 +179,31 @@ pub fn count_group_references(group_id: &str, users: &[User], layers: &[Layer]) 
                 .is_some_and(|groups| groups.iter().any(|group| group.id == group_id))
         })
         .count();
-    (user_count, layer_count)
+    let application_count = applications
+        .iter()
+        .filter(|application| application.groups.iter().any(|group| group.id == group_id))
+        .count();
+    (user_count, layer_count, application_count)
 }
 
-/// Users and layers each hold their own copy of a group, so a rename must
+/// Users, layers and applications each hold their own copy of a group, so a rename must
 /// reach those copies too, matched by id. Pure, like
 /// `count_group_references`, so it can be unit-tested without global state.
-pub fn refresh_group_references(group: &Group, users: &mut [User], layers: &mut [Layer]) {
+pub fn refresh_group_references(
+    group: &Group,
+    users: &mut [User],
+    layers: &mut [Layer],
+    applications: &mut [Application],
+) {
     let user_groups = users.iter_mut().flat_map(|user| user.groups.iter_mut());
     let layer_groups = layers
         .iter_mut()
         .filter_map(|layer| layer.groups.as_mut())
         .flat_map(|groups| groups.iter_mut());
-    for copy in user_groups.chain(layer_groups) {
+    let application_groups = applications
+        .iter_mut()
+        .flat_map(|application| application.groups.iter_mut());
+    for copy in user_groups.chain(layer_groups).chain(application_groups) {
         if copy.id == group.id {
             *copy = group.clone();
         }
@@ -270,6 +295,9 @@ pub struct ChangePassword {
 pub struct Auth {
     pub groups: Vec<Group>,
     pub users: Vec<User>,
+    /// Missing in snapshots from an owner of an earlier version.
+    #[serde(default)]
+    pub applications: Vec<Application>,
     pub config_dir: String,
 }
 
@@ -277,10 +305,12 @@ impl Auth {
     pub async fn new(config_dir: &str, pool: &SqlitePool) -> AppResult<Self> {
         let groups = get_groups(Some(pool)).await?;
         let users = get_users(Some(pool)).await?;
+        let applications = get_applications(Some(pool)).await?;
 
         Ok(Self {
             groups,
             users,
+            applications,
             config_dir: config_dir.to_string(),
         })
     }

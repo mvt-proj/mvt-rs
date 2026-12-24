@@ -3,6 +3,7 @@ use salvo::prelude::*;
 use salvo::session::{CookieStore, SessionHandler};
 use tokio::sync::RwLock;
 
+use super::applications::{Application, hash_token};
 use super::models::{Auth, Group, User};
 
 fn user(id: &str, group: &str) -> User {
@@ -18,6 +19,24 @@ fn user(id: &str, group: &str) -> User {
             name: group.to_string(),
             description: String::new(),
         }],
+    }
+}
+
+/// Token of the application `Viewer`, which has the group `users`.
+pub const VIEWER_TOKEN: &str = "mvt_viewer-token";
+/// Token of an application with the same group that expired in 1970.
+pub const EXPIRED_TOKEN: &str = "mvt_expired-token";
+
+fn application(name: &str, token: &str, expires_at: Option<i64>) -> Application {
+    Application {
+        id: name.to_string(),
+        name: name.to_string(),
+        description: String::new(),
+        token_hash: hash_token(token),
+        token_hint: String::new(),
+        groups: user("", "users").groups,
+        created_at: 0,
+        expires_at,
     }
 }
 
@@ -40,7 +59,8 @@ impl Handler for LoginAs {
 
 /// Wraps `routes` with a real session holding `user_id`. The global `Auth`
 /// knows the users `admin`, `metadata` and `viewer`; any other id behaves
-/// like a user deleted while their session was still alive.
+/// like a user deleted while their session was still alive. The applications
+/// are those of `VIEWER_TOKEN` and `EXPIRED_TOKEN`.
 pub fn service_with_session(user_id: Option<&'static str>, routes: Router) -> Service {
     let _ = crate::AUTH.set(RwLock::new(Auth {
         groups: vec![],
@@ -48,6 +68,10 @@ pub fn service_with_session(user_id: Option<&'static str>, routes: Router) -> Se
             user("admin", "admin"),
             user("metadata", "admin_metadata"),
             user("viewer", "users"),
+        ],
+        applications: vec![
+            application("Viewer", VIEWER_TOKEN, None),
+            application("Expired", EXPIRED_TOKEN, Some(1)),
         ],
         config_dir: String::new(),
     }));

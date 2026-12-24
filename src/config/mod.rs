@@ -1,3 +1,4 @@
+pub mod applications;
 pub mod categories;
 pub mod consts;
 pub mod db;

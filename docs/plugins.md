@@ -144,6 +144,7 @@ end
 | Client auth | `ctx.user` populated? |
 |---|---|
 | Bearer JWT token | Yes |
+| Application token | Yes, as `app:<application name>` |
 | HTTP Basic auth | Yes |
 | Session cookie (admin panel) | Yes |
 | No credentials | No (`nil`) |
