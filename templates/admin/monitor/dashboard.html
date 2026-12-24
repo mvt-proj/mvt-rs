@@ -44,6 +44,7 @@
         <span id="sse-badge" class="badge badge-off"><span class="dot"></span>Connecting…</span>
         <button class="btn-pause" id="btn-pause" onclick="togglePause()">⏸ Pause</button>
       </div>
+      <div class="meta"><a class="text-blue-500 hover:underline" href="/admin/monitor/layers">{{ base.translate["layer-stats-title"] }}</a></div>
       <div class="meta">/api/monitor/metrics disponible para Prometheus.</div>
       <div class="row" id="top-kv">
         <div class="kv">CPU: <span id="cpu" class="ok">-</span>%</div>

@@ -1,0 +1,40 @@
+{% extends "admin/layout_admin.html" %} {% block admin_content %}
+<h1 class="title text-center mb-6">{{ base.translate["layer-stats-title"] }}</h1>
+
+<div class="flex items-center justify-between gap-3 mb-4">
+  {% include "admin/monitor/_since.html" %}
+  <form method="post" action="/admin/monitor/reset" data-toast="updated">
+    <button type="submit" class="button">{{ base.translate["layer-stats-reset"] }}</button>
+  </form>
+</div>
+
+{% if rows.is_empty() %}
+<div class="empty-state" data-empty>
+  <i class="fas fa-tachometer-alt text-5xl mb-4"></i>
+  <p class="text-sm">{{ base.translate["layer-stats-empty"] }}</p>
+</div>
+{% else %}
+<div class="overflow-auto rounded-lg">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ base.translate["layer-stats-layer"] }}</th>
+        <th scope="col">{{ base.translate["layer-stats-worst-zoom"] }}</th>
+        {% include "admin/monitor/_columns.html" %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% let zoom = &row.worst %}
+      <tr>
+        <td><a class="text-blue-500 hover:underline" href="/admin/monitor/layers/{{ row.id }}">{{ row.name }}</a></td>
+        <td>{{ zoom.zoom }}</td>
+        {% include "admin/monitor/_cells.html" %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["layer-stats-help"] }}</p>
+{% endif %}
+{% endblock %}

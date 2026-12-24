@@ -1,5 +1,6 @@
 pub mod collector;
 pub mod handlers;
+pub mod layer_stats;
 pub mod metrics;
 
 pub use collector::start_system_monitor;

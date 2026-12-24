@@ -957,6 +957,23 @@ Navegá a `/admin/monitor/dashboard` para ver métricas del servidor en tiempo r
 
 El panel se actualiza cada 5 segundos mediante Server-Sent Events (SSE) y muestra datos históricos en gráficos interactivos.
 
+### Encontrar las Capas Pesadas
+
+Navegá a `/admin/monitor/layers` (enlazada desde el panel) para ver qué capas son lentas o pesadas, de peor a mejor, según las teselas que realmente se pidieron. Al abrir una capa ves todos sus zooms y qué podés cambiar en su configuración.
+
+- Solo cuentan las teselas generadas desde la base de datos. Las servidas desde la caché no.
+- **Típico** es la mediana y **Lentas** es el percentil 95; ambos son aproximados. El tiempo máximo y el peso máximo son exactos.
+- Si el mapa se mueve antes de que llegue una tesela, esta cuenta solo si ya llevaba más de 1 segundo, con el tiempo esperado hasta ese momento.
+- Los tiempos incluyen la espera por una conexión libre a la base, así que una capa muy pesada puede empeorar los tiempos de las demás.
+- Una capa se marca como **Pesada** cuando sus teselas lentas superan 1 segundo, una tesela supera los 500 KB sin comprimir o una tesela alcanzó el límite de tiempo (`postgres_databases.tile_timeout_secs`).
+- Los números se guardan en memoria: vuelven a empezar al reiniciar el servidor, o con **Reiniciar**, útil para comparar antes y después de un cambio.
+
+Cada tesela que tarda más de 1 segundo también queda en el log como `Slow tile`, con capa, zoom, coordenadas, tiempo y peso (sin peso si alcanzó el límite de tiempo o el cliente dejó de esperar):
+
+```
+WARN mvt_server::services::tiles::builder: Slow tile layer=cadastre_parcels z=8 x=86 y=152 ms=2900 bytes=4800000
+```
+
 ### Métricas de Prometheus
 
 Todas las métricas están disponibles en formato Prometheus en `/api/monitor/metrics`:

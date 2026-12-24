@@ -4,6 +4,7 @@ pub mod dashboard;
 pub mod database;
 pub mod groups;
 pub mod health;
+pub mod layer_stats;
 pub mod metadata;
 pub mod plugins;
 pub mod styles;

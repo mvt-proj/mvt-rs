@@ -257,7 +257,9 @@ rather than expect the app to solve:
    [load balancer example](#load-balancer-nginx) above, tile/style/legend
    reads are sent to the `mvt_tiles` pool (the client instances), not to the
    owner — so the one instance with a dashboard is typically the one seeing
-   the least tile traffic.
+   the least tile traffic. The same goes for the layer performance page
+   (`/admin/monitor/layers`). Every instance, clients included, does log its
+   own slow tiles.
 
 There is currently no built-in way to get a single, cluster-wide view of
 RPS/latency/cache hit-rate. If you need that, monitor each instance

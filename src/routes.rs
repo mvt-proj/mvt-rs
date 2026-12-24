@@ -285,6 +285,10 @@ fn build_admin_monitor_routes() -> Router {
         .hoop(auth::require_user_admin)
         .push(Router::with_path("dashboard").get(monitor::handlers::dashboard))
         .push(Router::with_path("ssemetrics").get(monitor::handlers::sse_metrics))
+        .push(Router::with_path("layers").get(html::admin::layer_stats::list))
+        .push(Router::with_path("layers/{id}").get(html::admin::layer_stats::detail))
+        .push(Router::with_path("layers/{id}/reset").post(html::admin::layer_stats::reset_layer))
+        .push(Router::with_path("reset").post(html::admin::layer_stats::reset_all))
 }
 
 fn build_admin_routes() -> Router {
@@ -742,6 +746,8 @@ mod tests {
             "/admin/health/layers",
             "/admin/monitor/dashboard",
             "/admin/monitor/ssemetrics",
+            "/admin/monitor/layers",
+            "/admin/monitor/layers/x",
         ] {
             assert_eq!(
                 admin_request("viewer", salvo::http::Method::GET, path).await,
@@ -766,6 +772,8 @@ mod tests {
             "/admin/catalog/layers/delete_cache/x",
             "/admin/plugins/toggle/x",
             "/admin/database/filter_test",
+            "/admin/monitor/reset",
+            "/admin/monitor/layers/x/reset",
         ] {
             assert_eq!(
                 admin_request("viewer", salvo::http::Method::GET, path)

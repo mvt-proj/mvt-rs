@@ -1,0 +1,11 @@
+<td>{{ zoom.tiles }}</td>
+<td>{{ zoom.timed_out }}</td>
+<td style="white-space:nowrap">{{ zoom.typical_ms }} ms</td>
+<td style="white-space:nowrap" class="{% if zoom.is_too_slow() %}font-semibold{% endif %}">{{ zoom.slow_ms }} ms</td>
+<td style="white-space:nowrap">{{ zoom.longest_ms }} ms</td>
+<td style="white-space:nowrap" class="{% if zoom.is_too_big() %}font-semibold{% endif %}">{{ zoom.largest_bytes.div_ceil(1000) }} KB</td>
+<td style="white-space:nowrap">
+  {% if zoom.is_flagged() %}
+  <span data-heavy><i class="fas fa-exclamation-triangle text-amber-500 mr-2"></i>{{ base.translate["layer-stats-heavy"] }}</span>
+  {% endif %}
+</td>

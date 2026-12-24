@@ -956,6 +956,23 @@ Navigate to `/admin/monitor/dashboard` to view real-time server metrics includin
 
 The dashboard updates every 5 seconds via Server-Sent Events (SSE) and displays historical data in interactive charts.
 
+### Finding Heavy Layers
+
+Navigate to `/admin/monitor/layers` (linked from the dashboard) to see which layers are slow or heavy, worst first, based on the tiles people really requested. Open a layer to see every zoom and what you can change in its configuration.
+
+- Only tiles generated from the database count. Tiles served from the cache don't.
+- **Typical** is the median and **Slow** is the 95th percentile; both are approximate. The longest time and the largest size are exact.
+- When a map is moved before a tile arrives, the tile counts only if it had already taken over 1 second, with the time waited until then.
+- Times include waiting for a free database connection, so one very heavy layer can raise the times of others.
+- A layer is marked **Heavy** when its slow tiles take over 1 second, a tile exceeds 500 KB uncompressed, or a tile reached the time limit (`postgres_databases.tile_timeout_secs`).
+- The numbers are kept in memory: they start over when the server restarts, or with **Reset**, which is useful to compare before and after a change.
+
+Each tile that takes over 1 second is also logged as `Slow tile`, with its layer, zoom, coordinates, time and size (no size if it reached the time limit or the client stopped waiting):
+
+```
+WARN mvt_server::services::tiles::builder: Slow tile layer=cadastre_parcels z=8 x=86 y=152 ms=2900 bytes=4800000
+```
+
 ### Prometheus Metrics
 
 All metrics are available in Prometheus format at `/api/monitor/metrics`:

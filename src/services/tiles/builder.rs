@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use sqlx::PgPool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 use crate::services::tiles::cluster_grid::{ClusterGrid, WORLD, clustering_active};
@@ -11,9 +11,15 @@ use crate::{
     filters::and_clauses,
     get_cache_wrapper, get_plugin_registry, get_tile_timeout_secs,
     models::catalog::Layer,
-    monitor::{record_cache_hit, record_cache_miss, record_request, record_tile_latency},
+    monitor::{
+        layer_stats::layer_stats, record_cache_hit, record_cache_miss, record_request,
+        record_tile_latency,
+    },
     plugins::PluginContext,
 };
+
+/// Tiles that take longer than this to generate are logged.
+const SLOW_TILE: Duration = Duration::from_secs(1);
 
 pub enum Via {
     Database,
@@ -461,6 +467,72 @@ pub async fn query_database(
     Ok(tile.into())
 }
 
+/// Feeds the layer performance page and logs slow tiles.
+struct TileTimer<'a> {
+    layer_id: &'a str,
+    name: &'a str,
+    coord: TileCoord,
+    start: Instant,
+    finished: bool,
+}
+
+impl<'a> TileTimer<'a> {
+    fn start(layer_id: &'a str, name: &'a str, coord: TileCoord) -> Self {
+        Self {
+            layer_id,
+            name,
+            coord,
+            start: Instant::now(),
+            finished: false,
+        }
+    }
+
+    /// Failures other than the time limit say nothing about the layer, so
+    /// they aren't recorded.
+    fn finish(mut self, result: &AppResult<Bytes>) {
+        self.finished = true;
+        let TileCoord { z, x, y } = self.coord;
+        let elapsed = self.start.elapsed();
+        let ms = elapsed.as_millis() as u64;
+        match result {
+            Ok(tile) => {
+                layer_stats().record_tile(self.layer_id, z, elapsed, tile.len());
+                if elapsed > SLOW_TILE {
+                    warn!(layer = %self.name, z, x, y, ms, bytes = tile.len(), "Slow tile");
+                }
+            }
+            Err(AppError::SQLError(e)) if is_query_canceled(e) => {
+                layer_stats().record_timeout(self.layer_id, z, elapsed);
+                warn!(layer = %self.name, z, x, y, ms, "Slow tile: reached the time limit");
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Runs unfinished when the client goes away, as maps do when they are moved.
+/// The time so far is only a lower bound: it counts once it is already slow,
+/// and otherwise would make the layer look faster than it is.
+impl Drop for TileTimer<'_> {
+    fn drop(&mut self) {
+        let elapsed = self.start.elapsed();
+        if self.finished || elapsed <= SLOW_TILE {
+            return;
+        }
+        let TileCoord { z, x, y } = self.coord;
+        layer_stats().record_tile(self.layer_id, z, elapsed, 0);
+        let ms = elapsed.as_millis() as u64;
+        warn!(layer = %self.name, z, x, y, ms, "Slow tile: the client stopped waiting");
+    }
+}
+
+fn is_query_canceled(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|e| e.code())
+        .is_some_and(|code| code == "57014")
+}
+
 pub async fn get_tile(
     pg_pool: PgPool,
     layer_conf: Layer,
@@ -524,7 +596,8 @@ pub async fn get_tile(
 
     let full_where_clause = and_clauses(&[&where_clause, &query, &lua_filter]);
 
-    let tile: Bytes = query_database(
+    let timer = TileTimer::start(&layer_conf.id, name, coord);
+    let result = query_database(
         pg_pool.clone(),
         layer_conf.clone(),
         x,
@@ -533,7 +606,9 @@ pub async fn get_tile(
         full_where_clause,
         bindings,
     )
-    .await?;
+    .await;
+    timer.finish(&result);
+    let tile = result?;
 
     if !has_request_filter && !has_plugin {
         // The tile is good even if it can't be kept (full disk, Redis down).
@@ -872,6 +947,32 @@ mod tests {
             assert!(sql.contains(&format!("WHERE ST_PointOnSurface(geom) && {envelope}")));
             assert!(sql.contains("AND (kind = $9)"));
         }
+    }
+
+    // The client disconnecting drops the handler, and the timer with it.
+    #[test]
+    fn abandoned_tiles_count_only_once_they_are_slow() {
+        let coord = TileCoord { z: 7, x: 0, y: 0 };
+        let timer = |id, waited| {
+            let mut timer = TileTimer::start(id, "l", coord);
+            timer.start -= Duration::from_millis(waited);
+            timer
+        };
+
+        drop(timer("abandoned-slow", 2000));
+        let zooms = layer_stats().zooms("abandoned-slow");
+        assert_eq!(zooms.len(), 1);
+        assert!(zooms[0].longest_ms >= 2000 && zooms[0].is_too_slow());
+
+        // It would make the layer look faster than it is.
+        drop(timer("abandoned-early", 300));
+        assert!(layer_stats().zooms("abandoned-early").is_empty());
+
+        timer("finished", 2000).finish(&Ok(Bytes::from_static(b"abc")));
+        assert_eq!(layer_stats().zooms("finished")[0].tiles, 1);
+
+        timer("failed", 2000).finish(&Err(AppError::TimeoutError));
+        assert!(layer_stats().zooms("failed").is_empty());
     }
 
     #[test]
