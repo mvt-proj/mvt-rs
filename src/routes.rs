@@ -270,6 +270,7 @@ fn build_admin_database_routes() -> Router {
         .push(Router::with_path("fields").get(html::admin::database::fields))
         .push(Router::with_path("srid").get(html::admin::database::srid))
         .push(Router::with_path("spatial_index").get(html::admin::database::spatial_index))
+        .push(Router::with_path("filter_test").post(html::admin::database::filter_test))
 }
 
 fn build_admin_system_routes() -> Router {
@@ -764,6 +765,7 @@ mod tests {
             "/admin/catalog/layers/swichpublished/x",
             "/admin/catalog/layers/delete_cache/x",
             "/admin/plugins/toggle/x",
+            "/admin/database/filter_test",
         ] {
             assert_eq!(
                 admin_request("viewer", salvo::http::Method::GET, path)

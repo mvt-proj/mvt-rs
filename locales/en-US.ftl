@@ -289,3 +289,16 @@ add-metadata = Add
 confirm-delete-metadata = Are you sure you want to delete the metadata for this layer?
 metadata-empty-title = No published layers.
 metadata-empty-subtitle = Publish a layer in the catalog to add metadata to it.
+
+# Layer filter test
+filter-test = Test filter
+filter-testing = Testing…
+filter-valid = Valid filter
+filter-records-match = Matching records
+filter-no-matches = The filter is valid, but no record matches it
+filter-count-timeout = Valid filter, but counting took more than 5 seconds
+filter-invalid = Invalid filter
+filter-unchecked = The filter could not be checked
+filter-plugin-notice = An active Lua plugin also filters this layer; it is not part of this test
+toast-saved-filter-unchecked = Saved, but the filter could not be checked
+filter-session-expired = Your session has expired. Sign in again in another tab, then come back to this one: nothing you typed is lost.

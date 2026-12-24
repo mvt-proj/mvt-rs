@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::{Group, User},
+    db::filter_check::{FilterTarget, ensure_filter_can_be_saved},
     error::{AppError, AppResult},
     get_auth, get_cache_wrapper, get_catalog, get_categories, get_db_registry,
     html::utils::{BaseTemplateData, make_base},
@@ -192,6 +193,17 @@ async fn render_layer_form(
 
 #[handler]
 pub async fn create_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> AppResult<()> {
+    ensure_filter_can_be_saved(
+        &FilterTarget {
+            database_id: &layer_form.database_id,
+            schema: &layer_form.schema,
+            table: &layer_form.table,
+            filter: layer_form.filter.as_deref().unwrap_or_default(),
+        },
+        res,
+    )
+    .await?;
+
     let uuid = Uuid::new_v4();
     let hex_string = uuid.simple().to_string();
 
@@ -270,6 +282,17 @@ pub async fn create_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> A
 
 #[handler]
 pub async fn update_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> AppResult<()> {
+    ensure_filter_can_be_saved(
+        &FilterTarget {
+            database_id: &layer_form.database_id,
+            schema: &layer_form.schema,
+            table: &layer_form.table,
+            filter: layer_form.filter.as_deref().unwrap_or_default(),
+        },
+        res,
+    )
+    .await?;
+
     let category = Category::from_id(&layer_form.category).await;
 
     if let Err(err) = category {

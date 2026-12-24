@@ -87,7 +87,7 @@ pub struct DistinctValuesResult {
     pub values: Vec<DistinctValue>,
 }
 
-fn escape_identifier(ident: &str) -> String {
+pub(crate) fn escape_identifier(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 

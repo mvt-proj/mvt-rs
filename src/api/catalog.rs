@@ -3,8 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::Group,
-    db::metadata::{
-        estimate_distinct_count, is_distinct_allowed_udt, query_distinct_values, query_fields,
+    db::{
+        filter_check::{FilterTarget, ensure_filter_can_be_saved},
+        metadata::{
+            estimate_distinct_count, is_distinct_allowed_udt, query_distinct_values, query_fields,
+        },
     },
     error::{AppError, AppResult},
     get_auth, get_cache_wrapper, get_catalog,
@@ -81,6 +84,17 @@ struct NewLayerRequest {
 
 #[handler]
 pub async fn create_layer(res: &mut Response, layer_form: NewLayerRequest) -> AppResult<()> {
+    ensure_filter_can_be_saved(
+        &FilterTarget {
+            database_id: &layer_form.database_id,
+            schema: &layer_form.schema,
+            table: &layer_form.table,
+            filter: layer_form.filter.as_deref().unwrap_or_default(),
+        },
+        res,
+    )
+    .await?;
+
     let category = Category::from_id(&layer_form.category).await?;
 
     let auth = get_auth().await.read().await;
@@ -183,6 +197,17 @@ struct UpdateLayerRequest {
 /// they are not preserved, so clients must send the whole layer.
 #[handler]
 pub async fn update_layer(res: &mut Response, layer_form: UpdateLayerRequest) -> AppResult<()> {
+    ensure_filter_can_be_saved(
+        &FilterTarget {
+            database_id: &layer_form.database_id,
+            schema: &layer_form.schema,
+            table: &layer_form.table,
+            filter: layer_form.filter.as_deref().unwrap_or_default(),
+        },
+        res,
+    )
+    .await?;
+
     let category = Category::from_id(&layer_form.category).await?;
 
     let auth = get_auth().await.read().await;

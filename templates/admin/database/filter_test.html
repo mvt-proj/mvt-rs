@@ -1,0 +1,26 @@
+{% match check %}
+{% when FilterCheck::Valid %}
+<div data-filter-outcome="valid">
+  {% match count %}
+  {% when Some(FilterCount::Counted { matching, total, millis }) %}
+    {% if *matching == 0 && *total > 0 %}
+      <p class="help is-warning">{{ base.translate["filter-no-matches"] }} (0 / <span data-count>{{ total }}</span>)</p>
+    {% else %}
+      <p class="help is-info">{{ base.translate["filter-valid"] }}. {{ base.translate["filter-records-match"] }}: <span data-count>{{ matching }}</span> / <span data-count>{{ total }}</span> ({{ millis }} ms)</p>
+    {% endif %}
+  {% when Some(FilterCount::TimedOut) %}
+    <p class="help is-warning">{{ base.translate["filter-count-timeout"] }}</p>
+  {% when None %}
+    <p class="help is-info">{{ base.translate["filter-valid"] }}</p>
+  {% endmatch %}
+  {% if has_plugin %}<p class="help is-info">{{ base.translate["filter-plugin-notice"] }}</p>{% endif %}
+</div>
+{% when FilterCheck::Invalid(reason) %}
+<div data-filter-outcome="invalid">
+  <p class="help text-red-500">{{ base.translate["filter-invalid"] }}: {{ reason }}</p>
+</div>
+{% when FilterCheck::Unchecked(reason) %}
+<div data-filter-outcome="unchecked">
+  <p class="help is-warning">{{ base.translate["filter-unchecked"] }}: {{ reason }}</p>
+</div>
+{% endmatch %}

@@ -1,0 +1,10 @@
+<button type="button" id="filter-test-button" class="button__outline mt-2">{{ base.translate["filter-test"] }}</button>
+<div
+  id="filter-test-result"
+  class="mt-1"
+  aria-live="polite"
+  data-testing="{{ base.translate["filter-testing"] }}"
+  data-expired="{{ base.translate["filter-session-expired"] }}"
+  data-unchecked="{{ base.translate["filter-unchecked"] }}"
+></div>
+<script src="/static/js/filter-test.js" defer></script>

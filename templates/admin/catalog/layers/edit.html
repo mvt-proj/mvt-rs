@@ -237,6 +237,7 @@
           <label class="label" for="filter">{{ base.translate["filter"] }}</label>
           <div class="mt-1">
             <textarea class="textarea" name="filter" id="filter" rows="3">{{ layer.get_filter() }}</textarea>
+            {% include "admin/catalog/layers/_filter_test.html" %}
           </div>
         </div>
 

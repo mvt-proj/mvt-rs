@@ -289,3 +289,16 @@ add-metadata = Adicionar
 confirm-delete-metadata = Tem certeza de que deseja excluir os metadados desta camada?
 metadata-empty-title = Nenhuma camada publicada.
 metadata-empty-subtitle = Publique uma camada no catálogo para adicionar metadados a ela.
+
+# Layer filter test
+filter-test = Testar filtro
+filter-testing = Testando…
+filter-valid = Filtro válido
+filter-records-match = Registros correspondentes
+filter-no-matches = O filtro é válido, mas nenhum registro corresponde
+filter-count-timeout = Filtro válido, mas a contagem levou mais de 5 segundos
+filter-invalid = Filtro inválido
+filter-unchecked = Não foi possível verificar o filtro
+filter-plugin-notice = Um plugin Lua ativo também filtra esta camada; ele não faz parte deste teste
+toast-saved-filter-unchecked = Salvo, mas não foi possível verificar o filtro
+filter-session-expired = Sua sessão expirou. Entre novamente em outra aba e depois volte a esta: nada do que você digitou foi perdido.

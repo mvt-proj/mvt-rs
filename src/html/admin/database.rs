@@ -3,12 +3,18 @@ use askama::Template;
 use salvo::prelude::*;
 
 use crate::{
-    db::metadata::{
-        Field, GeometryIndexStatus, Schema, Srid, Table, query_fields, query_schemas,
-        query_spatial_index_status, query_srid, query_tables, suggested_spatial_index_sql,
+    db::{
+        filter_check::{FilterCheck, FilterCount, FilterTarget, check_filter, count_matching},
+        metadata::{
+            Field, GeometryIndexStatus, Schema, Srid, Table, query_fields, query_schemas,
+            query_spatial_index_status, query_srid, query_tables, suggested_spatial_index_sql,
+        },
     },
     error::{AppError, AppResult},
+    get_plugin_registry,
     html::utils::{BaseTemplateData, make_base},
+    models::category::Category,
+    services::utils::normalize_name,
 };
 
 #[derive(Template)]
@@ -44,6 +50,16 @@ struct SpatialIndexTemplate {
     base: BaseTemplateData,
     status: GeometryIndexStatus,
     suggested_sql: String,
+}
+
+#[derive(Template)]
+#[template(path = "admin/database/filter_test.html")]
+struct FilterTestTemplate {
+    base: BaseTemplateData,
+    check: FilterCheck,
+    /// Only when the records were counted.
+    count: Option<FilterCount>,
+    has_plugin: bool,
 }
 
 #[handler]
@@ -185,6 +201,67 @@ pub async fn spatial_index(
     Ok(())
 }
 
+/// Checks the filter typed in the layer form, without saving anything. With
+/// `count=true` it also counts the records that match.
+#[handler]
+pub async fn filter_test(
+    req: &mut Request,
+    res: &mut Response,
+    depot: &mut Depot,
+) -> AppResult<()> {
+    let database_id = req
+        .form::<String>("database_id")
+        .await
+        .unwrap_or_else(|| "default".to_string());
+    let schema = req
+        .form::<String>("schema")
+        .await
+        .ok_or(AppError::RequestParamError("schema".to_string()))?;
+    let table = req
+        .form::<String>("table")
+        .await
+        .ok_or(AppError::RequestParamError("table".to_string()))?;
+    let filter = req.form::<String>("filter").await.unwrap_or_default();
+    let category_id = req.form::<String>("category").await.unwrap_or_default();
+    let name = req.form::<String>("name").await.unwrap_or_default();
+    let with_count = req.form::<bool>("count").await.unwrap_or(false);
+
+    let target = FilterTarget {
+        database_id: &database_id,
+        schema: &schema,
+        table: &table,
+        filter: &filter,
+    };
+    let mut check = check_filter(&target).await;
+    let mut count = None;
+    if with_count && check == FilterCheck::Valid {
+        match count_matching(&target).await {
+            Ok(counted) => count = Some(counted),
+            Err(outcome) => check = outcome,
+        }
+    }
+
+    let (base, _) = make_base(depot).await;
+    let template = FilterTestTemplate {
+        base,
+        check,
+        count,
+        has_plugin: has_plugin(&category_id, &name).await,
+    };
+    res.render(Text::Html(template.render()?));
+    Ok(())
+}
+
+/// Whether an active Lua plugin filters the layer. The form may not name a
+/// valid layer yet, which means no.
+async fn has_plugin(category_id: &str, name: &str) -> bool {
+    let (Ok(category), Ok(name)) = (Category::from_id(category_id).await, normalize_name(name))
+    else {
+        return false;
+    };
+    get_plugin_registry().has_plugin(&format!("{}_{name}", category.name), &category.name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +307,93 @@ mod tests {
             assert!(unverifiable.contains("is-warning"));
             assert!(not_found.contains("is-warning"));
             assert_ne!(unverifiable, not_found);
+        }
+    }
+
+    fn render_test(
+        lang: &str,
+        check: FilterCheck,
+        count: Option<(i64, i64)>,
+        plugin: bool,
+    ) -> String {
+        FilterTestTemplate {
+            base: BaseTemplateData {
+                is_auth: true,
+                is_admin: true,
+                translate: I18n::new().get_all_translations(lang),
+                version: "0.0.0-test",
+            },
+            check,
+            count: count.map(|(matching, total)| FilterCount::Counted {
+                matching,
+                total,
+                millis: 7,
+            }),
+            has_plugin: plugin,
+        }
+        .render()
+        .unwrap()
+    }
+
+    #[test]
+    fn filter_test_reports_each_outcome() {
+        for lang in LOCALES {
+            for (check, outcome) in [
+                (FilterCheck::Valid, "valid"),
+                (FilterCheck::Invalid("reason".into()), "invalid"),
+                (FilterCheck::Unchecked("reason".into()), "unchecked"),
+            ] {
+                let has_reason = check != FilterCheck::Valid;
+                let html = render_test(lang, check, None, false);
+                assert!(html.contains(&format!("data-filter-outcome=\"{outcome}\"")));
+                assert_eq!(html.contains("reason"), has_reason);
+            }
+        }
+    }
+
+    #[test]
+    fn filter_test_warns_only_when_a_table_with_rows_has_no_match() {
+        for lang in LOCALES {
+            let render = |count| render_test(lang, FilterCheck::Valid, Some(count), false);
+            assert!(render((0, 300)).contains("is-warning"));
+            assert!(!render((0, 0)).contains("is-warning"));
+            assert!(!render((12, 300)).contains("is-warning"));
+        }
+    }
+
+    #[test]
+    fn filter_test_escapes_the_database_message() {
+        let html = render_test(
+            "en-US",
+            FilterCheck::Invalid("<b>\"x\"</b>".into()),
+            None,
+            false,
+        );
+        assert!(!html.contains("<b>"), "{html}");
+    }
+
+    #[test]
+    fn filter_test_mentions_an_active_plugin() {
+        for lang in LOCALES {
+            let without = render_test(lang, FilterCheck::Valid, None, false);
+            let with = render_test(lang, FilterCheck::Valid, None, true);
+            assert!(with.contains("Lua") && !without.contains("Lua"));
+        }
+    }
+
+    // `translate[..]` panics on a missing key, so this covers the form's texts.
+    #[test]
+    fn filter_form_texts_exist_in_every_language() {
+        for lang in LOCALES {
+            let texts = I18n::new().get_all_translations(lang);
+            for key in [
+                "filter-test",
+                "filter-testing",
+                "filter-session-expired",
+                "toast-saved-filter-unchecked",
+            ] {
+                assert!(texts.contains_key(key), "{lang}: {key}");
+            }
         }
     }
 }

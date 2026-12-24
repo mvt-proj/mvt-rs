@@ -291,3 +291,16 @@ add-metadata = Agregar
 confirm-delete-metadata = ¿Está seguro que quiere eliminar los metadatos de esta capa?
 metadata-empty-title = No hay capas publicadas.
 metadata-empty-subtitle = Publica una capa en el catálogo para poder agregarle metadatos.
+
+# Layer filter test
+filter-test = Probar filtro
+filter-testing = Probando…
+filter-valid = Filtro válido
+filter-records-match = Registros que coinciden
+filter-no-matches = El filtro es válido, pero ningún registro coincide
+filter-count-timeout = Filtro válido, pero contar los registros llevó más de 5 segundos
+filter-invalid = Filtro inválido
+filter-unchecked = No se pudo comprobar el filtro
+filter-plugin-notice = Un plugin Lua activo también filtra esta capa; no forma parte de esta prueba
+toast-saved-filter-unchecked = Guardado, pero no se pudo comprobar el filtro
+filter-session-expired = Tu sesión venció. Volvé a iniciar sesión en otra pestaña y después seguí en esta: no se perdió nada de lo que escribiste.

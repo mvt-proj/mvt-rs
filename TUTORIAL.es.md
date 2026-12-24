@@ -805,6 +805,10 @@ WHERE (vur_foo >= $1 OR vur_bar >= $2)
 
 En el panel de configuración de la capa, los administradores pueden definir un **filtro SQL fijo** en el campo `filter`. Este filtro se aplica siempre: los parámetros de consulta dinámicos pueden acotar su resultado, nunca ampliarlo.
 
+Usá **Probar filtro**, debajo del campo, para comprobarlo antes de guardar: muestra el mensaje de error de PostgreSQL o cuántos registros coinciden. Un filtro que PostgreSQL rechaza no se puede guardar, ni desde el formulario ni por la API, que responde `400` con el motivo. Si no se puede acceder a la base de datos, la capa se guarda igual: el panel muestra un aviso y la API agrega el encabezado `X-Filter-Check: skipped`.
+
+Al guardar no se leen los datos, así que un error que dependa de ellos (como `code::int > 5` cuando alguna fila tiene texto) solo aparece con el botón. Los filtros de los plugins Lua no forman parte de la prueba.
+
 Por ejemplo, si el administrador definió:
 
 ```sql

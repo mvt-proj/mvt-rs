@@ -289,3 +289,16 @@ add-metadata = Ajouter
 confirm-delete-metadata = Êtes-vous sûr de vouloir supprimer les métadonnées de cette couche ?
 metadata-empty-title = Aucune couche publiée.
 metadata-empty-subtitle = Publiez une couche dans le catalogue pour lui ajouter des métadonnées.
+
+# Layer filter test
+filter-test = Tester le filtre
+filter-testing = Test en cours…
+filter-valid = Filtre valide
+filter-records-match = Enregistrements correspondants
+filter-no-matches = Le filtre est valide, mais aucun enregistrement ne correspond
+filter-count-timeout = Filtre valide, mais le comptage a pris plus de 5 secondes
+filter-invalid = Filtre non valide
+filter-unchecked = Le filtre n’a pas pu être vérifié
+filter-plugin-notice = Un plugin Lua actif filtre aussi cette couche ; il ne fait pas partie de ce test
+toast-saved-filter-unchecked = Enregistré, mais le filtre n’a pas pu être vérifié
+filter-session-expired = Votre session a expiré. Reconnectez-vous dans un autre onglet, puis revenez à celui-ci : rien de ce que vous avez saisi n’est perdu.

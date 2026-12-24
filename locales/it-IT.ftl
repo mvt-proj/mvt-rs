@@ -289,3 +289,16 @@ add-metadata = Aggiungi
 confirm-delete-metadata = Sei sicuro di voler eliminare i metadati di questo layer?
 metadata-empty-title = Nessun layer pubblicato.
 metadata-empty-subtitle = Pubblica un layer nel catalogo per aggiungergli metadati.
+
+# Layer filter test
+filter-test = Prova filtro
+filter-testing = Prova in corso…
+filter-valid = Filtro valido
+filter-records-match = Record corrispondenti
+filter-no-matches = Il filtro è valido, ma nessun record corrisponde
+filter-count-timeout = Filtro valido, ma il conteggio ha richiesto più di 5 secondi
+filter-invalid = Filtro non valido
+filter-unchecked = Impossibile verificare il filtro
+filter-plugin-notice = Anche un plugin Lua attivo filtra questo layer; non fa parte di questa prova
+toast-saved-filter-unchecked = Salvato, ma non è stato possibile verificare il filtro
+filter-session-expired = La sessione è scaduta. Accedi di nuovo in un’altra scheda, poi torna a questa: nulla di ciò che hai scritto è andato perso.

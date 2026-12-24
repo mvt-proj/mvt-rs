@@ -805,6 +805,10 @@ WHERE (vur_foo >= $1 OR vur_bar >= $2)
 
 In the layer configuration panel, administrators can define a **fixed SQL filter** in the `filter` field. This filter always applies: dynamic query parameters can narrow its result, never widen it.
 
+Use **Test filter**, below the field, to check it before saving: it shows PostgreSQL's error message, or how many records match. A filter that PostgreSQL rejects can't be saved, neither from the form nor through the API, which answers `400` with the reason. If the database can't be reached, the layer is saved anyway: the panel shows a notice and the API adds the header `X-Filter-Check: skipped`.
+
+The check doesn't read the data when saving, so an error that depends on it (such as `code::int > 5` when some row holds text) only shows up with the button. Filters from Lua plugins are not part of the test.
+
 For example, if the admin defined:
 
 ```sql
