@@ -102,7 +102,7 @@ impl Style {
         let styles = crate::get_styles_cache().await.read().await;
         find_style(&styles, category, name)
             .cloned()
-            .ok_or_else(|| AppError::NotFound(format!("style {category}:{name}")))
+            .ok_or_else(|| AppError::NotFound(format!("Style {category}:{name} not found")))
     }
 
     pub async fn update_style(

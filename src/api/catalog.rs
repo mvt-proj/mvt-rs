@@ -101,7 +101,8 @@ pub async fn create_layer(res: &mut Response, layer_form: NewLayerRequest) -> Ap
     let groups: Vec<Group> = layer_form
         .groups
         .as_ref()
-        .map(|names| auth.resolve_groups_by_name(names))
+        .map(|names| auth.require_groups_by_name(names))
+        .transpose()?
         .unwrap_or_default();
     drop(auth);
 
@@ -214,7 +215,8 @@ pub async fn update_layer(res: &mut Response, layer_form: UpdateLayerRequest) ->
     let groups: Vec<Group> = layer_form
         .groups
         .as_ref()
-        .map(|names| auth.resolve_groups_by_name(names))
+        .map(|names| auth.require_groups_by_name(names))
+        .transpose()?
         .unwrap_or_default();
     drop(auth);
 
@@ -222,16 +224,6 @@ pub async fn update_layer(res: &mut Response, layer_form: UpdateLayerRequest) ->
     let layer_key = format!("{}_{}", category.name, name);
 
     let mut catalog = get_catalog().await.write().await;
-    if catalog
-        .find_layer_by_id(&layer_form.id, StateLayer::Any)
-        .is_none()
-    {
-        return Err(AppError::NotFound(format!(
-            "Layer {} not found",
-            layer_form.id
-        )));
-    }
-
     let layer = Layer {
         id: layer_form.id,
         category,

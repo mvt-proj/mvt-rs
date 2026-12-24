@@ -2,7 +2,7 @@
 //! form and the JSON API have separate handlers for the same job, so every
 //! test runs against both.
 use salvo::prelude::*;
-use salvo::test::TestClient;
+use salvo::test::{ResponseExt, TestClient};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 use tokio::runtime::Runtime;
@@ -320,6 +320,51 @@ fn updating_invalidates_the_cached_tiles() {
                 "{via:?}: old tile still served"
             );
             assert!(cache.get_layer_version(&key).await > version, "{via:?}");
+        }
+    });
+}
+
+// Dropping the unknown name could leave the layer without groups: public.
+#[test]
+fn an_unknown_group_is_rejected_and_nothing_changes() {
+    run(async {
+        for via in BOTH {
+            let name = unique("unknown_group", via);
+            let kept = unique("kept_group", via);
+            let id = existing(via, &complete(&kept)).await;
+            for groups in [json!(["typo"]), json!(["users", "typo"])] {
+                let layer = with(minimal(&name), json!({ "groups": groups }));
+                for id in [None, Some(id.as_str())] {
+                    let mut res = via.save(id, &layer).await;
+                    assert_eq!(
+                        res.status_code.unwrap(),
+                        StatusCode::BAD_REQUEST,
+                        "{via:?} {id:?} {groups}"
+                    );
+                    let body = res.take_string().await.unwrap();
+                    assert!(body.contains("Group 'typo' does not exist"), "{body}");
+                }
+            }
+            assert!(in_database(&name).await.is_empty(), "{via:?}");
+            assert!(in_memory(&name).await.is_empty(), "{via:?}");
+            let expected = vec![stored_complete(&id, &kept)];
+            assert_eq!(in_database(&kept).await, expected, "{via:?}");
+            assert_eq!(in_memory(&kept).await, expected, "{via:?}");
+        }
+    });
+}
+
+#[test]
+fn updating_a_deleted_layer_is_an_error() {
+    run(async {
+        for via in BOTH {
+            let name = unique("deleted", via);
+            let mut res = via.save(Some("deleted-id"), &minimal(&name)).await;
+            assert_eq!(res.status_code.unwrap(), StatusCode::NOT_FOUND, "{via:?}");
+            let body: Value = res.take_json().await.unwrap();
+            assert_eq!(body["error"], "Layer deleted-id not found", "{via:?}");
+            assert!(in_database(&name).await.is_empty(), "{via:?}");
+            assert!(in_memory(&name).await.is_empty(), "{via:?}");
         }
     });
 }

@@ -326,6 +326,19 @@ impl Auth {
             .collect()
     }
 
+    /// Like `resolve_groups_by_name`, but an unknown name is an error. Needed
+    /// for layers, where losing a group could leave them open to everyone.
+    pub fn require_groups_by_name(&self, names: &[String]) -> AppResult<Vec<Group>> {
+        names
+            .iter()
+            .map(|name| {
+                self.find_group_by_name(name)
+                    .cloned()
+                    .ok_or_else(|| AppError::InvalidInput(format!("Group '{name}' does not exist")))
+            })
+            .collect()
+    }
+
     pub fn get_encrypt_psw(&self, psw: String) -> Result<String, argon2::password_hash::Error> {
         let argon2 = Argon2::default();
         let password_hash = argon2.hash_password(psw.as_bytes())?.to_string();

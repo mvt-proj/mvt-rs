@@ -220,12 +220,8 @@ pub async fn create_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> A
     let selected_groups: Vec<Group> = layer_form
         .groups
         .as_ref()
-        .map(|groups| {
-            groups
-                .iter()
-                .filter_map(|group_name| auth.find_group_by_name(group_name).cloned())
-                .collect::<Vec<Group>>()
-        })
+        .map(|names| auth.require_groups_by_name(names))
+        .transpose()?
         .unwrap_or_default();
 
     let layer = Layer {
@@ -306,12 +302,8 @@ pub async fn update_layer<'a>(res: &mut Response, layer_form: NewLayer<'a>) -> A
     let selected_groups: Vec<Group> = layer_form
         .groups
         .as_ref()
-        .map(|groups| {
-            groups
-                .iter()
-                .filter_map(|group_name| auth.find_group_by_name(group_name).cloned())
-                .collect::<Vec<Group>>()
-        })
+        .map(|names| auth.require_groups_by_name(names))
+        .transpose()?
         .unwrap_or_default();
 
     let layer_key = format!(

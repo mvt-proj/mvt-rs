@@ -7,7 +7,7 @@ use crate::{
         },
         layers::{create_layer, delete_layer, get_layers, switch_layer_published, update_layer},
     },
-    error::AppResult,
+    error::{AppError, AppResult},
     models::category::Category,
 };
 use html_escape::encode_safe;
@@ -435,12 +435,13 @@ impl Catalog {
     pub async fn update_layer(&mut self, mut layer: Layer) -> AppResult<()> {
         layer.name = crate::services::utils::normalize_name(&layer.name)?;
         crate::services::utils::validate_label_layer(&layer)?;
+        let index = self
+            .layers
+            .iter()
+            .position(|lyr| lyr.id == layer.id)
+            .ok_or_else(|| AppError::NotFound(format!("Layer {} not found", layer.id)))?;
         update_layer(None, layer.clone()).await?;
-        let position = self.layers.iter().position(|lyr| lyr.id == layer.id);
-        match position {
-            Some(index) => self.layers[index] = layer,
-            None => println!("layer not found"),
-        }
+        self.layers[index] = layer;
 
         Ok(())
     }
