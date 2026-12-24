@@ -6,6 +6,9 @@ on:
       - 'nightly*'
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build-windows:
     runs-on: windows-latest
     steps:
@@ -47,6 +50,7 @@ jobs:
   deploy:
     name: Deploy Release
     needs:
+      - checks
       - build-windows
       # - build-macos
       - build-linux
