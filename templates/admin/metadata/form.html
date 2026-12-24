@@ -10,7 +10,7 @@
 <div class="max-w-5xl w-full mx-auto px-6">
   <div class="box">
     <h1 class="title mb-2 text-center">
-      {% if is_new %}Nuevo registro de metadatos{% else %}Editar registro de metadatos{% endif %}
+      {% if is_new %}{{ base.translate["md-new"] }}{% else %}{{ base.translate["md-edit"] }}{% endif %}
     </h1>
     <p class="subtitle mb-6 text-center">{{ layer.category.name }}:{{ layer.name }} ({{ layer.alias }})</p>
 
@@ -19,7 +19,7 @@
 
       <!-- workflow_status -->
       <div class="mb-4">
-        <label class="label" for="workflow_status">Visibilidad en el catálogo</label>
+        <label class="label" for="workflow_status">{{ base.translate["md-visibility"] }}</label>
         <div class="mt-1">
           <div class="select">
             <select name="workflow_status" id="workflow_status" class="input">
@@ -31,21 +31,21 @@
             </select>
           </div>
         </div>
-        <p class="help is-info">Un registro en borrador no aparece en la API pública de metadatos (OGC API - Records).</p>
+        <p class="help is-info">{{ base.translate["md-visibility-info"] }}</p>
       </div>
 
       <!-- language -->
       <div class="mb-4">
-        <label class="label" for="language">Idioma</label>
+        <label class="label" for="language">{{ base.translate["md-language"] }}</label>
         <div class="control">
           <input class="input" type="text" name="language" id="language" value="{{ record.language }}" required />
         </div>
-        <p class="help is-info">Código de idioma ISO 639-2 (por ejemplo: spa, eng).</p>
+        <p class="help is-info">{{ base.translate["md-language-info"] }}</p>
       </div>
 
       <!-- character_set -->
       <div class="mb-4">
-        <label class="label" for="character_set">Codificación de caracteres</label>
+        <label class="label" for="character_set">{{ base.translate["md-character-set"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -59,7 +59,7 @@
 
       <!-- topic_category -->
       <div class="mb-4">
-        <label class="label" for="topic_category">Categoría temática</label>
+        <label class="label" for="topic_category">{{ base.translate["md-topic-category"] }}</label>
         <div class="mt-1">
           <div class="select">
             <select name="topic_category" id="topic_category" class="input">
@@ -76,7 +76,7 @@
 
       <!-- keywords -->
       <div class="mb-4">
-        <label class="label" for="keywords">Palabras clave</label>
+        <label class="label" for="keywords">{{ base.translate["md-keywords"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -84,15 +84,15 @@
             name="keywords"
             id="keywords"
             value="{{ record.keywords.join(", ") }}"
-            placeholder="catastro, limites, parcelas"
+            placeholder="{{ base.translate["md-keywords-example"] }}"
           />
         </div>
-        <p class="help is-info">Separadas por comas.</p>
+        <p class="help is-info">{{ base.translate["md-keywords-info"] }}</p>
       </div>
 
       <!-- purpose -->
       <div class="mb-4">
-        <label class="label" for="purpose">Propósito</label>
+        <label class="label" for="purpose">{{ base.translate["md-purpose"] }}</label>
         <div class="control">
           <textarea class="textarea" name="purpose" id="purpose" rows="3">{{ record.purpose.as_deref().unwrap_or_default() }}</textarea>
         </div>
@@ -100,7 +100,7 @@
 
       <!-- status -->
       <div class="mb-4">
-        <label class="label" for="status">Estado</label>
+        <label class="label" for="status">{{ base.translate["md-status"] }}</label>
         <div class="mt-1">
           <div class="select">
             <select name="status" id="status" class="input">
@@ -117,7 +117,7 @@
 
       <!-- edition -->
       <div class="mb-4">
-        <label class="label" for="edition">Edición</label>
+        <label class="label" for="edition">{{ base.translate["md-edition"] }}</label>
         <div class="control">
           <input class="input" type="text" name="edition" id="edition" value="{{ record.edition.as_deref().unwrap_or_default() }}" />
         </div>
@@ -125,7 +125,7 @@
 
       <!-- credits -->
       <div class="mb-4">
-        <label class="label" for="credits">Créditos</label>
+        <label class="label" for="credits">{{ base.translate["md-credits"] }}</label>
         <div class="control">
           <input class="input" type="text" name="credits" id="credits" value="{{ record.credits.as_deref().unwrap_or_default() }}" />
         </div>
@@ -133,7 +133,7 @@
 
       <!-- supplemental_information -->
       <div class="mb-4">
-        <label class="label" for="supplemental_information">Información complementaria</label>
+        <label class="label" for="supplemental_information">{{ base.translate["md-supplemental"] }}</label>
         <div class="control">
           <textarea class="textarea" name="supplemental_information" id="supplemental_information" rows="3">{{ record.supplemental_information.as_deref().unwrap_or_default() }}</textarea>
         </div>
@@ -141,7 +141,7 @@
 
       <!-- creation_date / publication_date / revision_date -->
       <div class="mb-4">
-        <label class="label" for="creation_date">Fecha de creación</label>
+        <label class="label" for="creation_date">{{ base.translate["md-creation-date"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -154,7 +154,7 @@
       </div>
 
       <div class="mb-4">
-        <label class="label" for="publication_date">Fecha de publicación</label>
+        <label class="label" for="publication_date">{{ base.translate["md-publication-date"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -167,7 +167,7 @@
       </div>
 
       <div class="mb-4">
-        <label class="label" for="revision_date">Fecha de revisión</label>
+        <label class="label" for="revision_date">{{ base.translate["md-revision-date"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -181,7 +181,7 @@
 
       <!-- temporal_extent_start / temporal_extent_end -->
       <div class="mb-4">
-        <label class="label" for="temporal_extent_start">Extensión temporal (inicio)</label>
+        <label class="label" for="temporal_extent_start">{{ base.translate["md-temporal-start"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -194,7 +194,7 @@
       </div>
 
       <div class="mb-4">
-        <label class="label" for="temporal_extent_end">Extensión temporal (fin)</label>
+        <label class="label" for="temporal_extent_end">{{ base.translate["md-temporal-end"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -208,7 +208,7 @@
 
       <!-- scale -->
       <div class="mb-4">
-        <label class="label" for="scale">Escala</label>
+        <label class="label" for="scale">{{ base.translate["md-scale"] }}</label>
         <div class="control">
           <input class="input" type="text" name="scale" id="scale" value="{{ record.scale.as_deref().unwrap_or_default() }}" />
         </div>
@@ -216,7 +216,7 @@
 
       <!-- spatial_resolution -->
       <div class="mb-4">
-        <label class="label" for="spatial_resolution">Resolución espacial</label>
+        <label class="label" for="spatial_resolution">{{ base.translate["md-resolution"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -230,16 +230,16 @@
 
       <!-- projection (derived read-only from layer.srid, design decision #3) -->
       <div class="mb-4">
-        <label class="label">Proyección</label>
+        <label class="label">{{ base.translate["md-projection"] }}</label>
         <div class="control">
           <input class="input" type="text" value="{{ projection }}" disabled />
         </div>
-        <p class="help is-info">Derivada automáticamente del SRID configurado en la capa.</p>
+        <p class="help is-info">{{ base.translate["md-projection-info"] }}</p>
       </div>
 
       <!-- lineage -->
       <div class="mb-4">
-        <label class="label" for="lineage">Linaje</label>
+        <label class="label" for="lineage">{{ base.translate["md-lineage"] }}</label>
         <div class="control">
           <textarea class="textarea" name="lineage" id="lineage" rows="3">{{ record.lineage.as_deref().unwrap_or_default() }}</textarea>
         </div>
@@ -247,7 +247,7 @@
 
       <!-- restrictions -->
       <div class="mb-4">
-        <label class="label" for="restrictions">Restricciones de uso</label>
+        <label class="label" for="restrictions">{{ base.translate["md-restrictions"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -261,7 +261,7 @@
 
       <!-- maintenance_frequency -->
       <div class="mb-4">
-        <label class="label" for="maintenance_frequency">Frecuencia de mantenimiento</label>
+        <label class="label" for="maintenance_frequency">{{ base.translate["md-maintenance"] }}</label>
         <div class="control">
           <input
             class="input"
@@ -275,16 +275,16 @@
 
       <!-- contacts -->
       <div class="mb-4">
-        <label class="label">Contactos</label>
-        <p class="help is-info mb-2">Personas u organizaciones responsables de esta capa (ISO 19115 CI_ResponsibleParty).</p>
+        <label class="label">{{ base.translate["md-contacts"] }}</label>
+        <p class="help is-info mb-2">{{ base.translate["md-contacts-info"] }}</p>
         <div id="contacts-container">
           {% for contact in record.contacts %}
           <div class="flex flex-wrap gap-2 items-center mb-2 contact-row">
-            <input class="input flex-1" type="text" name="contact_individual_name" placeholder="Nombre" value="{{ contact.individual_name.as_deref().unwrap_or_default() }}" />
-            <input class="input flex-1" type="text" name="contact_organisation_name" placeholder="Organización" value="{{ contact.organisation_name.as_deref().unwrap_or_default() }}" />
-            <input class="input flex-1" type="text" name="contact_position_name" placeholder="Cargo" value="{{ contact.position_name.as_deref().unwrap_or_default() }}" />
-            <input class="input flex-1" type="email" name="contact_email" placeholder="Email" value="{{ contact.email.as_deref().unwrap_or_default() }}" />
-            <input class="input flex-1" type="text" name="contact_phone" placeholder="Teléfono" value="{{ contact.phone.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="text" name="contact_individual_name" placeholder="{{ base.translate["name"] }}" value="{{ contact.individual_name.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="text" name="contact_organisation_name" placeholder="{{ base.translate["md-contact-organisation"] }}" value="{{ contact.organisation_name.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="text" name="contact_position_name" placeholder="{{ base.translate["md-contact-position"] }}" value="{{ contact.position_name.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="email" name="contact_email" placeholder="{{ base.translate["email"] }}" value="{{ contact.email.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="text" name="contact_phone" placeholder="{{ base.translate["md-contact-phone"] }}" value="{{ contact.phone.as_deref().unwrap_or_default() }}" />
             <div class="select">
               <select name="contact_role" class="input">
                 {% for entry in role_codes %}
@@ -300,16 +300,15 @@
         </div>
         <button type="button" class="button__outline gap-2" onclick="addContactRow()">
           <i class="fas fa-plus"></i>
-          <span>Agregar contacto</span>
+          <span>{{ base.translate["md-add-contact"] }}</span>
         </button>
       </div>
 
       <!-- external links -->
       <div class="mb-4">
-        <label class="label">Enlaces externos (OGC)</label>
+        <label class="label">{{ base.translate["md-links"] }}</label>
         <p class="help is-info mb-2">
-          Servicios externos relacionados con esta capa (WMS, WFS, WCS u otro enlace web). No se realizan
-          verificaciones automáticas de estas URLs.
+          {{ base.translate["md-links-info"] }}
         </p>
         <div id="links-container">
           {% for link in record.links %}
@@ -322,7 +321,7 @@
               </select>
             </div>
             <input class="input flex-1" type="url" name="link_url" placeholder="https://" value="{{ link.url }}" />
-            <input class="input flex-1" type="text" name="link_label" placeholder="Etiqueta" value="{{ link.label.as_deref().unwrap_or_default() }}" />
+            <input class="input flex-1" type="text" name="link_label" placeholder="{{ base.translate["md-link-label"] }}" value="{{ link.label.as_deref().unwrap_or_default() }}" />
             <button type="button" class="button__outline" onclick="this.closest('.link-row').remove()">
               <i class="fas fa-trash"></i>
             </button>
@@ -331,14 +330,14 @@
         </div>
         <button type="button" class="button__outline gap-2" onclick="addLinkRow()">
           <i class="fas fa-plus"></i>
-          <span>Agregar enlace</span>
+          <span>{{ base.translate["md-add-link"] }}</span>
         </button>
       </div>
 
       <div class="mb-4">
         <div class="flex justify-center items-center">
           <button class="button">
-            {% if is_new %}Crear registro{% else %}Guardar cambios{% endif %}
+            {% if is_new %}{{ base.translate["md-create"] }}{% else %}{{ base.translate["md-update"] }}{% endif %}
           </button>
         </div>
       </div>
@@ -357,7 +356,7 @@
       </select>
     </div>
     <input class="input flex-1" type="url" name="link_url" placeholder="https://" />
-    <input class="input flex-1" type="text" name="link_label" placeholder="Etiqueta" />
+    <input class="input flex-1" type="text" name="link_label" placeholder="{{ base.translate["md-link-label"] }}" />
     <button type="button" class="button__outline" onclick="this.closest('.link-row').remove()">
       <i class="fas fa-trash"></i>
     </button>
@@ -367,11 +366,11 @@
 <!-- Hidden template row cloned by addContactRow() -->
 <template id="contact-row-template">
   <div class="flex flex-wrap gap-2 items-center mb-2 contact-row">
-    <input class="input flex-1" type="text" name="contact_individual_name" placeholder="Nombre" />
-    <input class="input flex-1" type="text" name="contact_organisation_name" placeholder="Organización" />
-    <input class="input flex-1" type="text" name="contact_position_name" placeholder="Cargo" />
-    <input class="input flex-1" type="email" name="contact_email" placeholder="Email" />
-    <input class="input flex-1" type="text" name="contact_phone" placeholder="Teléfono" />
+    <input class="input flex-1" type="text" name="contact_individual_name" placeholder="{{ base.translate["name"] }}" />
+    <input class="input flex-1" type="text" name="contact_organisation_name" placeholder="{{ base.translate["md-contact-organisation"] }}" />
+    <input class="input flex-1" type="text" name="contact_position_name" placeholder="{{ base.translate["md-contact-position"] }}" />
+    <input class="input flex-1" type="email" name="contact_email" placeholder="{{ base.translate["email"] }}" />
+    <input class="input flex-1" type="text" name="contact_phone" placeholder="{{ base.translate["md-contact-phone"] }}" />
     <div class="select">
       <select name="contact_role" class="input">
         {% for entry in role_codes %}

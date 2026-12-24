@@ -108,31 +108,8 @@ mod tests {
     use super::*;
     use crate::models::category::Category;
 
-    /// Every `translate[...]` key `catalog/table.html` looks up. Missing a
-    /// key here panics at render time (`HashMap::index` on absent key), so
-    /// this must track the template's real usages, not just the ones this
-    /// test cares about.
     fn full_translate() -> HashMap<String, String> {
-        [
-            "category",
-            "database",
-            "layer-name",
-            "alias",
-            "table",
-            "copy",
-            "inspect-layer",
-            "info",
-            "switch-published",
-            "confirm-delete-cache",
-            "delete-cache",
-            "edit",
-            "clone",
-            "confirm-delete-layer",
-            "delete",
-        ]
-        .into_iter()
-        .map(|k| (k.to_string(), k.to_string()))
-        .collect()
+        crate::i18n::I18n::new().get_all_translations("es-AR")
     }
 
     fn test_layer(id: &str, published: bool) -> Layer {
@@ -255,6 +232,6 @@ mod tests {
             r#"<form method="post" action="/admin/catalog/layers/swichpublished/layer-1" data-toast="updated">"#
         ));
         assert!(!html.contains("href='/admin/catalog/layers/delete"));
-        assert!(html.contains("'confirm-delete-cache', 'cache-cleared')"));
+        assert!(html.contains("de esta capa?&#34;, 'cache-cleared')"));
     }
 }

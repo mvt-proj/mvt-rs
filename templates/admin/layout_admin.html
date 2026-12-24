@@ -9,7 +9,7 @@
   <div class="modal-card max-w-sm w-full mx-4">
     <header class="modal-header">
       <h3 id="modal-delete-title" class="text-lg font-semibold">{{ base.translate["delete"] }}</h3>
-      <button class="modal-close" onclick="closeDeleteModal()" aria-label="Close">
+      <button class="modal-close" onclick="closeDeleteModal()" aria-label="{{ base.translate["close"] }}">
         <i class="fas fa-times"></i>
       </button>
     </header>
@@ -115,11 +115,11 @@
   // stash it in sessionStorage before navigating, consume it on next load.
   // A form whose action isn't a save picks its message with data-toast.
   var TOAST_MESSAGES = {
-    saved: '{{ base.translate["toast-saved"] }}',
-    'saved-filter-unchecked': '{{ base.translate["toast-saved-filter-unchecked"] }}',
-    deleted: '{{ base.translate["toast-deleted"] }}',
-    updated: '{{ base.translate["toast-updated"] }}',
-    'cache-cleared': '{{ base.translate["toast-cache-cleared"] }}'
+    saved: {{ base.translate["toast-saved"]|json|safe }},
+    'saved-filter-unchecked': {{ base.translate["toast-saved-filter-unchecked"]|json|safe }},
+    deleted: {{ base.translate["toast-deleted"]|json|safe }},
+    updated: {{ base.translate["toast-updated"]|json|safe }},
+    'cache-cleared': {{ base.translate["toast-cache-cleared"]|json|safe }}
   };
 
   document.addEventListener('submit', function (e) {
@@ -152,7 +152,7 @@
   document.addEventListener('invalid', function () {
     if (invalidToastShown) return;
     invalidToastShown = true;
-    window.showToast('{{ base.translate["toast-required-fields"] }}', 'error');
+    window.showToast({{ base.translate["toast-required-fields"]|json|safe }}, 'error');
     setTimeout(function () {
       invalidToastShown = false;
     }, 300);
@@ -165,9 +165,9 @@
     var el = evt.detail.elt;
     if (!el || !el.matches || !el.matches('[data-toast="save"]')) return;
     if (evt.detail.successful) {
-      window.showToast('{{ base.translate["toast-saved"] }}', 'success');
+      window.showToast({{ base.translate["toast-saved"]|json|safe }}, 'success');
     } else {
-      window.showToast('{{ base.translate["toast-save-failed"] }}', 'error');
+      window.showToast({{ base.translate["toast-save-failed"]|json|safe }}, 'error');
     }
   });
 })();

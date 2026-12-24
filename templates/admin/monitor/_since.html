@@ -1,9 +1,3 @@
 <p class="text-sm text-zinc-500 dark:text-zinc-400">
   {{ base.translate["layer-stats-since"] }} <time datetime="{{ since }}" data-local-time>{{ since }}</time>
 </p>
-<script>
-  document.querySelectorAll('[data-local-time]').forEach(function (el) {
-    var date = new Date(el.getAttribute('datetime'));
-    if (!isNaN(date)) el.textContent = date.toLocaleString();
-  });
-</script>

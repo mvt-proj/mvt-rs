@@ -53,7 +53,7 @@
                 id="dropdown-menu-{{ layer.id }}"
                 class="hidden absolute right-0 mt-2 w-56 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded shadow-lg text-sm z-999"
                 role="menu"
-                aria-label="Actions menu"
+                aria-label="{{ translate["actions"] }}"
               >
                 <ul class="py-1">
                   <!-- Copiar -->
@@ -122,10 +122,10 @@
                           href='/admin/metadata/edit/{{ layer.id }}'
                           role="menuitem"
                           onclick='closeDropdown("{{ layer.id }}")'
-                          title="Metadatos"
+                          title="{{ translate["metadata"] }}"
                         >
                           <span class="w-5"><i class="fas fa-file-alt"></i></span>
-                          <span>Metadatos</span>
+                          <span>{{ translate["metadata"] }}</span>
                         </a>
                       </li>
                       {% endif %}
@@ -186,7 +186,7 @@
                           class="block px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-700 items-center space-x-2"
                           href="#" data-delete-url="/admin/catalog/layers/delete_cache/{{ layer.id }}"
                           role="menuitem"
-                          onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, '{{ translate["confirm-delete-cache"] }}', 'cache-cleared'); closeDropdown('{{ layer.id }}');"
+                          onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, {{ translate["confirm-delete-cache"]|json }}, 'cache-cleared'); closeDropdown('{{ layer.id }}');"
                           title='{{ translate["delete-cache"] }}'
                         >
                           <span class="w-5"><i class="fas fa-eraser"></i></span>
@@ -228,7 +228,7 @@
                           class="block px-3 py-2 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 items-center space-x-2"
                           href="#" data-delete-url="/admin/catalog/layers/delete/{{ layer.id }}"
                           role="menuitem"
-                          onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, '{{ translate["confirm-delete-layer"] }}'); closeDropdown('{{ layer.id }}');"
+                          onclick="event.preventDefault(); openDeleteModal(this.dataset.deleteUrl, {{ translate["confirm-delete-layer"]|json }}); closeDropdown('{{ layer.id }}');"
                           title='{{ translate["delete"] }}'
                         >
                           <span class="w-5"><i class="fas fa-trash"></i></span>

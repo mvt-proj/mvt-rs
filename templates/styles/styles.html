@@ -10,7 +10,7 @@
         </span>
         <h2 class="text-base font-semibold" id="mapStyleModalTitle">{{ base.translate["map-preview-title"] }}</h2>
       </div>
-      <button class="modal-close" onclick="closeStyleMapModal()" aria-label="Close">
+      <button class="modal-close" onclick="closeStyleMapModal()" aria-label="{{ base.translate["close"] }}">
         <i class="fas fa-times"></i>
       </button>
     </header>
@@ -82,7 +82,7 @@
     }
     const title = document.getElementById('mapStyleModalTitle');
     if (title) {
-      title.textContent = styleLabel || '{{ base.translate["map-preview-title"] }}';
+      title.textContent = styleLabel || {{ base.translate["map-preview-title"]|json|safe }};
     }
     document.getElementById('modal-map-style').classList.add('is-active');
     reloadMapStyleIframe();

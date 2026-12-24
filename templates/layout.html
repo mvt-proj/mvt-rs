@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ base.translate["lang-code"] }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,7 +13,7 @@
     {% block head %}{% endblock %}
   </head>
 
-  <body class="bg-gray-200 dark:bg-zinc-900 text-gray-900 dark:text-gray-100 h-screen flex flex-col overflow-hidden">
+  <body data-msg-copied="{{ base.translate["copied"] }}" data-msg-copy-failed="{{ base.translate["copy-failed"] }}" class="bg-gray-200 dark:bg-zinc-900 text-gray-900 dark:text-gray-100 h-screen flex flex-col overflow-hidden">
 
     <!-- Header: always, minimal -->
     <header>
@@ -39,13 +39,13 @@
       <!-- Sidebar -->
       <aside id="sidebar" class="sidebar">
         <div class="sidebar-header">
-          <span class="sidebar-brand-text">Menu</span>
-          <button onclick="toggleSidebarCollapse()" class="sidebar-toggle" title="Toggle sidebar">
+          <span class="sidebar-brand-text">{{ base.translate["menu"] }}</span>
+          <button onclick="toggleSidebarCollapse()" class="sidebar-toggle" title="{{ base.translate["sidebar-toggle"] }}">
             <i id="sidebar-chevron" class="fas fa-chevron-left text-sm"></i>
           </button>
         </div>
         <nav class="sidebar-nav">
-          <p class="sidebar-section-label">Site</p>
+          <p class="sidebar-section-label">{{ base.translate["sidebar-site"] }}</p>
           <a class="sidebar-link" href="/">
             <i class="fas fa-home sidebar-icon"></i>
             <span class="sidebar-label">{{ base.translate["home"] }}</span>
@@ -78,7 +78,7 @@
           </a>
           {% if self.base.is_admin %}
           <hr class="sidebar-divider">
-          <p class="sidebar-section-label">Admin</p>
+          <p class="sidebar-section-label">{{ base.translate["sidebar-admin"] }}</p>
           <a class="sidebar-link" href="/admin/groups" data-sidebar-path="/admin/groups">
             <i class="fas fa-users sidebar-icon"></i>
             <span class="sidebar-label">{{ base.translate["groups"] }}</span>

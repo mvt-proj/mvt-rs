@@ -181,3 +181,67 @@ pub async fn i18n_middleware(
 
     ctrl.call_next(req, depot, res).await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    const LANGS: [&str; 6] = ["en-US", "es-AR", "es-ES", "fr-FR", "it-IT", "pt-BR"];
+
+    fn templates(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                templates(&path, found);
+            } else if path.extension().is_some_and(|e| e == "html") {
+                let html = std::fs::read_to_string(&path).unwrap();
+                found.push((path, html));
+            }
+        }
+    }
+
+    fn all_templates() -> Vec<(PathBuf, String)> {
+        let mut found = Vec::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        templates(&root, &mut found);
+        assert!(!found.is_empty());
+        found
+    }
+
+    // Indexing a missing key panics while the page renders.
+    #[test]
+    fn every_key_used_by_a_template_exists_in_every_language() {
+        let i18n = I18n::new();
+        for lang in LANGS {
+            let texts = i18n.get_all_translations(lang);
+            for (path, html) in all_templates() {
+                for rest in html.split("translate[\"").skip(1) {
+                    let key = rest.split('"').next().unwrap();
+                    assert!(texts.contains_key(key), "{lang}: {key} in {path:?}");
+                }
+            }
+        }
+    }
+
+    // HTML escaping turns an apostrophe into `&#39;`, which shows as is in a
+    // <script> and closes the string in an event attribute: use `|json`.
+    #[test]
+    fn texts_inside_javascript_are_encoded_as_json() {
+        for (path, html) in all_templates() {
+            for line in html.lines() {
+                let in_js = line.split_once("'{{").is_some_and(|(before, after)| {
+                    !before.ends_with('=') && after.contains("translate[")
+                });
+                assert!(!in_js, "{path:?}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn language_code_matches_the_file() {
+        for lang in LANGS {
+            assert_eq!(I18n::new().get_all_translations(lang)["lang-code"], lang);
+        }
+    }
+}

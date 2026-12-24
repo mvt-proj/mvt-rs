@@ -20,10 +20,16 @@ use crate::{
 /// The page answers without the index hint if the database takes longer.
 const INDEX_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Below this zoom the map shows a region rather than a city, so hiding the
+/// layer there may be an option.
+const FAR_ZOOM: u32 = 12;
+
 struct LayerRow {
     id: String,
     name: String,
     worst: ZoomSummary,
+    /// Set when the layer was reset on its own, after the general start.
+    own_since: Option<String>,
 }
 
 #[derive(Template)]
@@ -72,7 +78,7 @@ fn hints(layer: &Layer, zooms: &[ZoomSummary], missing_index: bool) -> Vec<Hint>
     if missing_index {
         hints.push(Hint::CreateIndex);
     }
-    if layer.get_zmin() == 0 {
+    if layer.get_zmin() == 0 && zooms.iter().any(|z| z.is_flagged() && z.zoom < FAR_ZOOM) {
         hints.push(Hint::MinZoom);
     }
     let is_points = layer.geometry == "points";
@@ -88,13 +94,16 @@ fn hints(layer: &Layer, zooms: &[ZoomSummary], missing_index: bool) -> Vec<Hint>
 }
 
 /// Layers deleted since their tiles were recorded are left out.
-fn rows(worst: Vec<(String, ZoomSummary)>, layers: &[Layer]) -> Vec<LayerRow> {
-    worst
+fn rows(stats: &LayerStats, layers: &[Layer]) -> Vec<LayerRow> {
+    stats
+        .worst()
         .into_iter()
         .filter_map(|(id, worst)| {
             let layer = layers.iter().find(|layer| layer.id == id)?;
             Some(LayerRow {
                 name: format!("{}:{}", layer.category.name, layer.name),
+                own_since: (stats.since(Some(&id)) > stats.since(None))
+                    .then(|| since(stats, Some(&id))),
                 id,
                 worst,
             })
@@ -144,7 +153,7 @@ pub async fn list(res: &mut Response, depot: &mut Depot) -> AppResult<()> {
     let template = LayerListTemplate {
         base,
         since: since(stats, None),
-        rows: rows(stats.worst(), &get_catalog().await.read().await.layers),
+        rows: rows(stats, &get_catalog().await.read().await.layers),
     };
     res.render(Text::Html(template.render()?));
     Ok(())
@@ -228,6 +237,11 @@ mod tests {
             layer.zmin = none;
             assert!(hints(&layer, &slow, false).contains(&Hint::MinZoom));
         }
+        // It can't help a layer that is only heavy when the map is close.
+        assert!(!hints(&layer, &[zoom(16, 3000, 10)], false).contains(&Hint::MinZoom));
+        assert!(
+            !hints(&layer, &[zoom(5, 10, 10), zoom(16, 3000, 10)], false).contains(&Hint::MinZoom)
+        );
         layer.zmin = Some(4);
         assert!(!hints(&layer, &slow, false).contains(&Hint::MinZoom));
     }
@@ -267,15 +281,34 @@ mod tests {
     fn rows_keep_the_order_and_skip_deleted_layers() {
         let mut renamed = test_layer();
         renamed.name = "renamed".to_string();
-        let rows = rows(
-            vec![
-                ("gone".to_string(), zoom(1, 10, 10)),
-                (renamed.id.clone(), zoom(2, 10, 10)),
-            ],
-            &[renamed],
-        );
+        let stats = LayerStats::new();
+        stats.record_tile("gone", 1, Duration::from_millis(10), 10);
+        stats.record_tile(&renamed.id, 2, Duration::from_millis(10), 10);
+        let rows = rows(&stats, &[renamed]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "public:renamed");
+    }
+
+    #[test]
+    fn a_layer_reset_on_its_own_shows_its_own_start() {
+        let stats = LayerStats::new();
+        let record = || stats.record_tile("layer-1", 2, Duration::from_millis(10), 10);
+        record();
+        assert_eq!(rows(&stats, &[test_layer()])[0].own_since, None);
+
+        stats.reset(Some("layer-1"));
+        record();
+        let rows = rows(&stats, &[test_layer()]);
+        assert_eq!(rows[0].own_since, Some(since(&stats, Some("layer-1"))));
+
+        let html = LayerListTemplate {
+            base: base("en-US"),
+            since: "general".to_string(),
+            rows,
+        }
+        .render()
+        .unwrap();
+        assert_eq!(html.matches("data-local-time>").count(), 2);
     }
 
     #[test]
@@ -292,10 +325,9 @@ mod tests {
                 .render()
                 .unwrap()
             };
-            let html = page(rows(
-                vec![("layer-1".to_string(), zoom(8, 6100, 4_800_000))],
-                std::slice::from_ref(&layer),
-            ));
+            let stats = LayerStats::new();
+            stats.record_tile("layer-1", 8, Duration::from_millis(6100), 4_800_000);
+            let html = page(rows(&stats, std::slice::from_ref(&layer)));
             assert!(html.contains(r#"href="/admin/monitor/layers/layer-1""#));
             assert!(html.contains("6100 ms") && html.contains("4800 KB"));
             assert!(html.contains("data-heavy"));

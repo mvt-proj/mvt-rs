@@ -1,0 +1,6 @@
+<script>
+  document.querySelectorAll('[data-local-time]').forEach(function (el) {
+    var date = new Date(el.getAttribute('datetime'));
+    if (!isNaN(date)) el.textContent = date.toLocaleString();
+  });
+</script>

@@ -1156,26 +1156,7 @@ mod tests {
     }
 
     fn full_table_translate() -> HashMap<String, String> {
-        [
-            ("category", "Category"),
-            ("layer-name", "Layer"),
-            ("alias", "Alias"),
-            ("edit", "Edit"),
-            ("delete", "Delete"),
-            ("metadata-with-record", "With record"),
-            ("metadata-without-record", "Without record"),
-            ("metadata-status", "Status"),
-            ("add-metadata", "Add"),
-            ("confirm-delete-metadata", "Delete this layer's metadata?"),
-            ("metadata-empty-title", "No published layers."),
-            (
-                "metadata-empty-subtitle",
-                "Publish a layer in the catalog to add metadata to it.",
-            ),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+        I18n::new().get_all_translations("en-US")
     }
 
     /// Phase 4.7: the shell template must render instantly with the
@@ -1426,6 +1407,21 @@ mod tests {
         template
             .render()
             .expect("form.html must render without panicking or erroring")
+    }
+
+    #[test]
+    fn form_labels_follow_the_language() {
+        let english = render_form_html("en-US");
+        assert!(english.contains("New metadata record") && english.contains("Catalog visibility"));
+        for spanish in [
+            "Nuevo registro",
+            "Idioma",
+            "Palabras clave",
+            "Agregar contacto",
+        ] {
+            assert!(!english.contains(spanish), "{spanish}");
+            assert!(render_form_html("es-AR").contains(spanish), "{spanish}");
+        }
     }
 
     /// Spec/Phase 2.5.7: the topic_category and status selects must show

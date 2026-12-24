@@ -27,7 +27,11 @@
       {% for row in rows %}
       {% let zoom = &row.worst %}
       <tr>
-        <td><a class="text-blue-500 hover:underline" href="/admin/monitor/layers/{{ row.id }}">{{ row.name }}</a></td>
+        <td><a class="text-blue-500 hover:underline" href="/admin/monitor/layers/{{ row.id }}">{{ row.name }}</a>
+          {% if let Some(since) = row.own_since %}
+          <span class="block text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["layer-stats-row-since"] }} <time datetime="{{ since }}" data-local-time>{{ since }}</time></span>
+          {% endif %}
+        </td>
         <td>{{ zoom.zoom }}</td>
         {% include "admin/monitor/_cells.html" %}
       </tr>
@@ -37,4 +41,5 @@
 </div>
 <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["layer-stats-help"] }}</p>
 {% endif %}
+{% include "admin/monitor/_local_time.html" %}
 {% endblock %}

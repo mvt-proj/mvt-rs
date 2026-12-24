@@ -193,7 +193,7 @@ impl oapi::EndpointOutRegister for AppError {
 
 #[async_trait]
 impl Writer for AppError {
-    async fn write(mut self, req: &mut Request, _depot: &mut Depot, res: &mut Response) {
+    async fn write(mut self, req: &mut Request, depot: &mut Depot, res: &mut Response) {
         let status = self.status_code();
         let error_message = self.to_string();
 
@@ -209,10 +209,7 @@ impl Writer for AppError {
         res.status_code(status);
 
         if prefers_html {
-            let template = ErrorTemplate {
-                status: status.as_u16(),
-                message: error_message,
-            };
+            let template = ErrorTemplate::new(status, error_message, depot);
             res.render(Text::Html(template.render_or_fallback()));
         } else {
             let error_type = if cfg!(debug_assertions) {

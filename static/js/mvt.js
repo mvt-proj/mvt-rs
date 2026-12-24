@@ -63,7 +63,9 @@ function flashCopyFeedback(buttonEl, success) {
   const label = buttonEl.querySelector("span:last-child");
   if (!label) return;
   const original = label.textContent;
-  label.textContent = success ? "✓ Copiado" : "No se pudo copiar";
+  label.textContent = success
+    ? `✓ ${document.body.dataset.msgCopied || "Copied"}`
+    : document.body.dataset.msgCopyFailed || "Could not copy";
   setTimeout(() => {
     label.textContent = original;
   }, 1500);

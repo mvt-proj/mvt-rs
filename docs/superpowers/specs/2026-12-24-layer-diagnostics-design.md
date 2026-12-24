@@ -77,7 +77,7 @@ apply:
 | Hint | When |
 |---|---|
 | Create the spatial index | the layer is flagged and its geometry has no index (the existing check, run when the page opens) |
-| Set a minimum zoom | a flagged zoom, and the layer has none |
+| Set a minimum zoom | a flagged zoom below 12, and the layer has none |
 | Simplify geometries | a line or polygon layer with a zoom flagged by size where simplification is off |
 | Group points | a point layer with a zoom flagged by size where clustering is off |
 
