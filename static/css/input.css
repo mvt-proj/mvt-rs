@@ -404,3 +404,100 @@
   ::-webkit-scrollbar-thumb { background-color: #888; border-radius: 10px; }
   ::-webkit-scrollbar-thumb:hover { background-color: #555; }
 }
+
+/* ── Home ────────────────────────────────────────────────────────── */
+.home {
+  @apply flex flex-col min-h-full;
+}
+
+/* Visitors see only the cover, so it takes the whole page */
+.home-cover {
+  @apply grid items-center content-center gap-8 px-6 py-10;
+  @apply lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-12 lg:px-16 lg:py-12;
+}
+
+.home-cover:last-child {
+  @apply flex-1;
+}
+
+.home-title {
+  @apply text-3xl lg:text-[2.6rem] lg:leading-tight font-bold tracking-tight text-balance max-w-xl;
+  @apply text-petrol-950 dark:text-white;
+}
+
+.home-subtitle {
+  @apply mt-4 text-lg text-zinc-600 dark:text-zinc-300;
+}
+
+/* One card split in three, each part a link */
+.home-counts {
+  @apply grid grid-cols-3 mt-9 max-w-xl overflow-hidden rounded-xl border shadow-sm;
+  @apply bg-white border-zinc-200 divide-x divide-zinc-200;
+  @apply dark:bg-zinc-800 dark:border-zinc-700 dark:divide-zinc-700;
+}
+
+.home-count {
+  @apply flex flex-col items-start px-4 py-4 sm:px-6 sm:py-5 transition-colors;
+  @apply hover:bg-petrol-100/60 dark:hover:bg-petrol-500/10;
+  @apply focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-petrol-500;
+}
+
+.home-number {
+  @apply text-4xl font-bold tabular-nums text-petrol-950 dark:text-white;
+}
+
+.home-label {
+  @apply mt-1 text-sm sm:text-base text-zinc-600 dark:text-zinc-300;
+}
+
+.home-unpublished {
+  @apply text-sm text-amber-700 dark:text-amber-400;
+}
+
+.home-actions {
+  @apply flex flex-wrap gap-3 mt-10;
+}
+
+/* The clip also hides a light line on the left edge of the image file */
+.home-logo {
+  @apply h-auto w-44 max-lg:order-first lg:w-72 xl:w-[26rem] xl:mr-8;
+  clip-path: inset(0 0 0 0.4% round 1rem);
+}
+
+.home-logo--small {
+  @apply lg:w-64 xl:w-80;
+}
+
+.home-review {
+  @apply px-6 pt-8 pb-12 lg:px-16 border-t border-zinc-200 dark:border-zinc-700;
+}
+
+.home-review-group {
+  @apply flex items-baseline gap-2.5 mt-6 font-medium;
+}
+
+.home-review-list {
+  @apply mt-2 max-w-5xl max-h-80 overflow-y-auto border-t border-zinc-200 dark:border-zinc-700;
+}
+
+.home-review-list li {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 py-2.5 border-b border-zinc-200 dark:border-zinc-700;
+  @apply sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto];
+}
+
+.home-review-layer {
+  @apply break-all;
+}
+
+.home-review-location {
+  @apply break-all text-zinc-600 dark:text-zinc-400 max-sm:row-start-2;
+}
+
+.home-review-list a {
+  @apply font-medium underline underline-offset-4 pr-2;
+  @apply text-petrol-600 hover:text-petrol-950 dark:text-sky-300 dark:hover:text-white;
+}
+
+.home-review-note {
+  @apply mt-5 text-sm text-zinc-600 dark:text-zinc-400;
+}

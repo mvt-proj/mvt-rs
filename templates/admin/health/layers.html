@@ -1,55 +1,51 @@
-<div class="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-4 shadow">
-  <h2 class="font-semibold text-zinc-800 dark:text-zinc-100">{{ base.translate["health-title"] }}</h2>
+<h2 class="subtitle">{{ base.translate["health-title"] }}</h2>
 
-  {% if health.is_healthy() %}
-  <p class="mt-3 text-sm text-zinc-700 dark:text-zinc-200">
-    <i class="fas fa-check-circle text-green-500 mr-2"></i>{{ base.translate["health-ok"] }}
-  </p>
-  {% endif %}
+{% if health.is_healthy() %}
+<p class="home-review-group">
+  <i class="fas fa-check-circle text-green-600 dark:text-green-400" aria-hidden="true"></i>
+  {{ base.translate["health-ok"] }}
+</p>
+{% endif %}
 
-  {% if !health.failed_databases.is_empty() %}
-  <p class="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-200">
-    <i class="fas fa-times-circle text-red-500 mr-2"></i>{{ base.translate["health-database-failed"] }}: {{ health.failed_databases.join(", ") }}
-  </p>
-  {% endif %}
+{% if !health.failed_databases.is_empty() %}
+<p class="home-review-group">
+  <i class="fas fa-times-circle text-red-600 dark:text-red-400" aria-hidden="true"></i>
+  <span>{{ base.translate["health-database-failed"] }}: {{ health.failed_databases.join(", ") }}</span>
+</p>
+{% endif %}
 
-  {% if !health.not_found.is_empty() %}
-  <p class="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-200">
-    <i class="fas fa-exclamation-triangle text-amber-500 mr-2"></i>{{ base.translate["health-not-found"] }} ({{ health.not_found.len() }})
-  </p>
-  <ul class="mt-1 max-h-60 overflow-y-auto">
-    {% for layer in health.not_found %}
-    <li class="flex items-center justify-between gap-3 py-1 text-sm">
-      <span class="min-w-0 break-all">
-        {{ layer.category }}:{{ layer.name }}
-        <span class="block text-xs text-zinc-500 dark:text-zinc-400">{{ layer.location }}</span>
-      </span>
-      <a class="flex-shrink-0 text-blue-500 hover:underline" href="/admin/catalog/layers/edit/{{ layer.id }}">{{ base.translate["edit"] }}</a>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+{% if !health.not_found.is_empty() %}
+<h3 class="home-review-group">
+  <i class="fas fa-exclamation-triangle text-amber-600 dark:text-amber-400" aria-hidden="true"></i>
+  {{ base.translate["health-not-found"] }} ({{ health.not_found.len() }})
+</h3>
+<ul class="home-review-list">
+  {% for layer in health.not_found %}
+  <li>
+    <span class="home-review-layer">{{ layer.category }}:{{ layer.name }}</span>
+    <span class="home-review-location">{{ layer.location }}</span>
+    <a href="/admin/catalog/layers/edit/{{ layer.id }}" aria-label="{{ base.translate["edit"] }} {{ layer.category }}:{{ layer.name }}">{{ base.translate["edit"] }}</a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 
-  {% if !health.missing_index.is_empty() %}
-  <p class="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-200">
-    <i class="fas fa-exclamation-triangle text-amber-500 mr-2"></i>{{ base.translate["health-missing-index"] }} ({{ health.missing_index.len() }})
-  </p>
-  <ul class="mt-1 max-h-60 overflow-y-auto">
-    {% for layer in health.missing_index %}
-    <li class="flex items-center justify-between gap-3 py-1 text-sm">
-      <span class="min-w-0 break-all">
-        {{ layer.category }}:{{ layer.name }}
-        <span class="block text-xs text-zinc-500 dark:text-zinc-400">{{ layer.location }}</span>
-      </span>
-      <a class="flex-shrink-0 text-blue-500 hover:underline" href="/admin/catalog/layers/edit/{{ layer.id }}">{{ base.translate["edit"] }}</a>
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+{% if !health.missing_index.is_empty() %}
+<h3 class="home-review-group">
+  <i class="fas fa-exclamation-triangle text-amber-600 dark:text-amber-400" aria-hidden="true"></i>
+  {{ base.translate["health-missing-index"] }} ({{ health.missing_index.len() }})
+</h3>
+<ul class="home-review-list">
+  {% for layer in health.missing_index %}
+  <li>
+    <span class="home-review-layer">{{ layer.category }}:{{ layer.name }}</span>
+    <span class="home-review-location">{{ layer.location }}</span>
+    <a href="/admin/catalog/layers/edit/{{ layer.id }}" aria-label="{{ base.translate["edit"] }} {{ layer.category }}:{{ layer.name }}">{{ base.translate["edit"] }}</a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 
-  {% if health.unverifiable > 0 %}
-  <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-    <i class="fas fa-info-circle mr-2"></i>{{ base.translate["health-unverifiable"] }}: {{ health.unverifiable }}
-  </p>
-  {% endif %}
-</div>
+{% if health.unverifiable > 0 %}
+<p class="home-review-note">{{ base.translate["health-unverifiable"] }}: {{ health.unverifiable }}</p>
+{% endif %}

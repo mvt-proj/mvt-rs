@@ -1,66 +1,54 @@
 {% extends "layout.html" %}
 
+{% block main_class %}bg-white dark:bg-zinc-900{% endblock %}
+
 {% block content %}
 
-<div class="flex justify-center items-start py-10 px-4">
-  <div class="w-full max-w-2xl">
+<div class="home">
+  <section class="home-cover">
+    <div>
+      <h1 class="home-title">{{ base.translate["home-title"] }}</h1>
+      <p class="home-subtitle">{{ base.translate["home-subtitle"] }}</p>
 
-    <!-- Hero -->
-    <div class="text-center mb-10">
-      <img src="/static/images/fondo_azul.webp" alt="MVT Server logo"
-           style="display:block; margin: 0 auto 1.5rem; width: 180px; height: 180px; object-fit: contain; border-radius: 0.75rem;" />
-      <h1 class="text-4xl font-bold mb-3">{{ base.translate["welcome"] }}</h1>
-      <p class="text-base text-zinc-600 dark:text-zinc-400 max-w-lg mx-auto leading-relaxed">
-        {{ base.translate["index-subtitle"] }}
-      </p>
-      <div class="mt-6 flex justify-center gap-3 flex-wrap">
-        <a href="/catalog" class="button">
-          <i class="fas fa-book mr-2"></i>{{ base.translate["home-cta-catalog"] }}
+      <div class="home-counts">
+        <a class="home-count" href="{% if base.is_admin %}/admin/catalog{% else %}/catalog{% endif %}">
+          <span class="home-number">{{ counts.layers }}</span>
+          <span class="home-label">{{ base.translate["home-layers"] }}</span>
+          {% if base.is_admin && counts.unpublished > 0 %}
+          <span class="home-unpublished">{{ counts.unpublished }} {{ base.translate["home-unpublished"] }}</span>
+          {% endif %}
         </a>
-        <a href="/styles" class="button__outline">
-          <i class="fas fa-palette mr-2"></i>{{ base.translate["home-cta-styles"] }}
+        <a class="home-count" href="{% if base.is_admin %}/admin/categories{% else %}/catalog{% endif %}">
+          <span class="home-number">{{ counts.categories }}</span>
+          <span class="home-label">{{ base.translate["home-categories"] }}</span>
         </a>
-        {% if self.base.is_admin %}
-        <a href="/admin/catalog" class="button__outline">
-          <i class="fas fa-cog mr-2"></i>{{ base.translate["home-cta-admin"] }}
+        <a class="home-count" href="{% if base.is_admin %}/admin/styles{% else %}/styles{% endif %}">
+          <span class="home-number">{{ counts.styles }}</span>
+          <span class="home-label">{{ base.translate["home-styles"] }}</span>
         </a>
+      </div>
+
+      <div class="home-actions">
+        <a href="/catalog" class="button">{{ base.translate["home-cta-catalog"] }}</a>
+        <a href="/styles" class="button__outline">{{ base.translate["home-cta-styles"] }}</a>
+        {% if base.is_admin %}
+        <a href="/admin/catalog" class="button__outline">{{ base.translate["home-cta-admin"] }}</a>
         {% endif %}
       </div>
     </div>
+    <img class="home-logo{% if base.is_admin %} home-logo--small{% endif %}" src="/static/images/fondo_azul.webp" alt="MVT Server" width="1080" height="1080" />
+  </section>
 
-    <!-- Counts -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      <div class="block text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-4 shadow">
-        <i class="fas fa-layer-group text-blue-500"></i>
-        <p class="text-3xl font-bold text-zinc-800 dark:text-zinc-100">{{ counts.layers }}</p>
-        <p class="text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["home-layers"] }}</p>
-        {% if base.is_admin && counts.unpublished > 0 %}
-        <p class="text-xs text-amber-500">{{ counts.unpublished }} {{ base.translate["home-unpublished"] }}</p>
-        {% endif %}
-      </div>
-      <div class="block text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-4 shadow">
-        <i class="fas fa-list text-green-500"></i>
-        <p class="text-3xl font-bold text-zinc-800 dark:text-zinc-100">{{ counts.categories }}</p>
-        <p class="text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["home-categories"] }}</p>
-      </div>
-      <div class="block text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-4 shadow">
-        <i class="fas fa-palette text-purple-500"></i>
-        <p class="text-3xl font-bold text-zinc-800 dark:text-zinc-100">{{ counts.styles }}</p>
-        <p class="text-xs text-zinc-500 dark:text-zinc-400">{{ base.translate["home-styles"] }}</p>
-      </div>
-    </div>
-
-    {% if base.is_admin %}
-    <div id="layer-health" class="mt-6" hx-get="/admin/health/layers" hx-trigger="load">
-      <p class="text-center text-sm text-zinc-500 dark:text-zinc-400">
-        <i class="fas fa-spinner fa-spin mr-2"></i>{{ base.translate["health-loading"] }}
-      </p>
-    </div>
-    <template id="layer-health-error">
-      <p class="text-center text-sm text-red-500">{{ base.translate["health-error"] }}</p>
-    </template>
-    {% endif %}
-  </div>
+  {% if base.is_admin %}
+  <section id="layer-health" class="home-review" hx-get="/admin/health/layers" hx-trigger="load">
+    <p class="home-review-note">
+      <i class="fas fa-spinner fa-spin mr-2"></i>{{ base.translate["health-loading"] }}
+    </p>
+  </section>
+  <template id="layer-health-error">
+    <p class="text-red-600 dark:text-red-400">{{ base.translate["health-error"] }}</p>
+  </template>
+  {% endif %}
 </div>
 
 {% endblock %}

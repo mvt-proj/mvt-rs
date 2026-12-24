@@ -220,6 +220,29 @@ mod tests {
         }
     }
 
+    // Only administrators have a categories page: visitors go to the catalog,
+    // which is sorted by category.
+    #[test]
+    fn home_figures_link_to_their_pages() {
+        let links = |is_admin| -> Vec<String> {
+            let html = IndexTemplate {
+                base: base("en-US", is_admin),
+                counts: HomeCounts::default(),
+            }
+            .render()
+            .unwrap();
+            html.split(r#"<a class="home-count" href=""#)
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            links(true),
+            ["/admin/catalog", "/admin/categories", "/admin/styles"]
+        );
+        assert_eq!(links(false), ["/catalog", "/catalog", "/styles"]);
+    }
+
     #[test]
     fn home_and_about_render_in_every_locale() {
         for lang in LOCALES {

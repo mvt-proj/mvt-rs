@@ -15,9 +15,9 @@ metadata = Metadatos
 metrics = Métricas
 
 # Pages
-welcome = ¡Bienvenido a MVT Server!
+home-title = Serví capas de PostGIS como Mapbox Vector Tiles
 welcome-admin = ¡Modo Administrador!
-index-subtitle = Serví capas de PostGIS como Mapbox Vector Tiles con caché, autenticación y gestión de estilos.
+home-subtitle = Con caché, autenticación y gestión de estilos.
 home-capabilities = Capacidades
 home-cta-catalog = Ver Catálogo
 home-cta-styles = Ver Estilos
