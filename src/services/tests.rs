@@ -7,6 +7,29 @@ fn test_validate_filter_empty() {
     assert!(validate_filter("   ").is_ok());
 }
 
+// Every fragment is wrapped in parentheses, so one that closes them early
+// would escape its own condition, and the tile's bounding box with it.
+#[test]
+fn test_validate_filter_rejects_unbalanced_parentheses() {
+    for filter in [
+        "a = 1) OR (b = 2",
+        "a = 1)",
+        "(a = 1",
+        "a = ')' ) OR (b = 2",
+    ] {
+        assert!(validate_filter(filter).is_err(), "{filter}");
+    }
+    for filter in [
+        "(a = 1 OR b = 2) AND lower(c) IN ('x', 'y')",
+        "a = ')' OR a = '('",
+        "\"odd) name\" = 1",
+        "a = 'it''s :)'",
+        "a = '' AND (b = 1)",
+    ] {
+        assert!(validate_filter(filter).is_ok(), "{filter}");
+    }
+}
+
 #[test]
 fn test_validate_filter_valid_simple() {
     assert!(validate_filter("status = 'active'").is_ok());

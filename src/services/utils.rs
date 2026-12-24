@@ -162,6 +162,7 @@ pub fn validate_filter(filter: &str) -> AppResult<()> {
     let mut buffer = String::new();
     let mut in_single_quote = false;
     let mut in_double_quote = false;
+    let mut depth = 0i32;
 
     let chars: Vec<char> = filter.chars().collect();
     let mut i = 0;
@@ -184,6 +185,16 @@ pub fn validate_filter(filter: &str) -> AppResult<()> {
         }
 
         if !in_single_quote && !in_double_quote {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            // Closes the parenthesis the filter is wrapped in: the rest would
+            // escape the conditions it is joined to.
+            if depth < 0 {
+                break;
+            }
             buffer.push(c);
         } else {
             buffer.push(' ');
@@ -193,6 +204,10 @@ pub fn validate_filter(filter: &str) -> AppResult<()> {
 
     if in_single_quote || in_double_quote {
         return Err(AppError::SqlInjectionError("Unbalanced quotes".into()));
+    }
+
+    if depth != 0 {
+        return Err(AppError::SqlInjectionError("Unbalanced parentheses".into()));
     }
 
     let upper_buffer = buffer.to_uppercase();

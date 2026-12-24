@@ -1,0 +1,7 @@
+<script>
+  // The admin prepares a "saved" message when a form is sent. Ending up on this
+  // page means it wasn't saved, so the message must not show up later.
+  try {
+    sessionStorage.removeItem('mvt-toast-pending');
+  } catch (err) {}
+</script>
